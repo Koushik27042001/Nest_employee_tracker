@@ -107,15 +107,26 @@ dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .role-editor form { margin-top: 0; gap: 1rem; }
 .role-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .8rem; }
 .profile .permission-matrix { gap: .85rem; padding: clamp(.65rem, 2vw, 1rem); background: #f5f7fa; }
-.permission-matrix > legend { color: var(--navy); font-size: .95rem; font-weight: 700; }
+.profile .permission-matrix > legend,
+.profile .permission-module > legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  margin-bottom: .55rem;
+  color: var(--navy);
+  font-weight: 700;
+}
+.profile .permission-matrix > legend { font-size: .95rem; }
 .permission-toolbar, .permission-summary { display: flex; flex-wrap: wrap; gap: .65rem 1rem; align-items: end; }
 .permission-toolbar { justify-content: space-between; }
-.permission-toolbar label { flex: 1 1 13rem; max-width: 24rem; }
+.permission-toolbar label { flex: 1 1 13rem; min-width: 0; max-width: 24rem; }
+.permission-toolbar input { width: 100%; }
 .permission-summary { align-items: center; min-height: 2.65rem; }
 .permission-summary span { font-variant-numeric: tabular-nums; }
-.permission-modules { display: grid; gap: .65rem; }
-.profile .permission-module { grid-template-columns: minmax(0, 1fr) auto; align-items: center; background: #fff; }
-.permission-module legend { font-weight: 700; color: var(--navy); text-transform: capitalize; }
+.permission-modules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: .75rem; }
+.profile .permission-module { display: block; background: #fff; }
+.permission-module > legend { text-transform: capitalize; }
+.permission-module-controls { clear: both; display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; }
 .permission-actions { display: flex; flex-wrap: wrap; gap: .4rem; min-width: 0; }
 .permission-option {
   display: inline-flex; align-items: center; gap: .4rem; min-height: 2.15rem;
@@ -124,10 +135,10 @@ dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 }
 .permission-option:hover { background: #f5f7fa; }
 .permission-option:has(:checked) { background: #fff3e8; border-color: #d99861; }
-.permission-option input { width: 1rem; height: 1rem; margin: 0; accent-color: #9a4916; }
+.permission-option input { flex: 0 0 1rem; width: 1rem; height: 1rem; margin: 0; padding: 0; accent-color: #9a4916; }
 .permission-module-toggle {
-  border: 0; border-radius: .35rem; padding: .45rem; background: transparent;
-  color: var(--muted); font-size: .8rem; font-weight: 700;
+  border: 1px solid var(--border); border-radius: .35rem; padding: .4rem .6rem; background: #f5f7fa;
+  color: var(--navy); font-size: .8rem; font-weight: 700;
 }
 .permission-module-toggle:hover { color: var(--navy); background: #eff4f8; }
 .permission-module-toggle:focus-visible { outline: 3px solid #637f9a; outline-offset: 2px; }
@@ -146,7 +157,6 @@ dialog p { margin-top: .65rem; line-height: 1.5; }
   .overview-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 40rem) {
-  .profile .permission-module { grid-template-columns: minmax(0, 1fr); }
   .auth { grid-template-columns: 1fr; }
   .auth-brand { min-height: auto; gap: 2rem; }
   .auth-brand h1 { font-size: 2.5rem; }

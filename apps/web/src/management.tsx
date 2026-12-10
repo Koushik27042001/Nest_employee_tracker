@@ -77,15 +77,17 @@ function PermissionMatrix({ groups, selected, onChange }: {
         const allSelected = count === keys.length;
         return <fieldset className="permission-module" key={module}>
           <legend>{module}</legend>
-          <div className="permission-actions">
-            {actions.map((action, index) => <label className="permission-option" key={action}>
-              <input type="checkbox" checked={selected.has(keys[index])}
-                onChange={(event) => update([keys[index]], event.target.checked)} />
-              {action}
-            </label>)}
+          <div className="permission-module-controls">
+            <button type="button" className="permission-module-toggle" aria-label={`${allSelected ? "Clear" : "Select all"} ${module} permissions`}
+              onClick={() => update(keys, !allSelected)}>{allSelected ? "Clear module" : "Select module"}</button>
+            <div className="permission-actions">
+              {actions.map((action, index) => <label className="permission-option" key={action}>
+                <input type="checkbox" checked={selected.has(keys[index])}
+                  onChange={(event) => update([keys[index]], event.target.checked)} />
+                {action}
+              </label>)}
+            </div>
           </div>
-          <button type="button" className="permission-module-toggle" aria-label={`${allSelected ? "Clear" : "Select all"} ${module} permissions`}
-            onClick={() => update(keys, !allSelected)}>{allSelected ? "Clear module" : "Select module"}</button>
         </fieldset>;
       })}
     </div>
