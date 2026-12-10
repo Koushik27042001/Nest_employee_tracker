@@ -1,0 +1,37 @@
+{
+  "name": "@nest/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bootstrap:employee": "node --env-file-if-exists=../../.env src/workforce/bootstrap.ts",
+    "bootstrap:super-admin": "node --env-file-if-exists=../../.env src/workforce/bootstrap-super-admin.ts",
+    "dev": "node --env-file-if-exists=../../.env --watch src/server.ts",
+    "start": "node --env-file-if-exists=../../.env dist/server.js",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "cookie": "^0.7.2",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^8.1.0",
+    "jose": "^6.3.1",
+    "mongoose": "^9.13.3",
+    "pino": "^9.13.0",
+    "sharp": "^0.35.6",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/bcrypt": "^6.0.0",
+    "@types/cookie": "^0.6.0",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.3",
+    "@types/node": "^24.0.0",
+    "@types/supertest": "^6.0.3",
+    "supertest": "^7.1.4",
+    "vitest": "^4.1.12"
+  }
+}

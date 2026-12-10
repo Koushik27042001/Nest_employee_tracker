@@ -1,0 +1,341 @@
+import type { Router } from "express";
+import { randomBytes } from "node:crypto";
+import bcrypt from "bcrypt";
+import { model, Schema } from "mongoose";
+import { z } from "zod";
+import { Attendance, Employee } from "./models.ts";
+
+const scopes = ["self", "team", "department", "project", "organization"] as const;
+const permissionActions = {
+  employee: ["view", "create", "update", "delete", "assign", "export", "manage"],
+  role: ["view", "create", "update", "delete", "assign", "manage"],
+  attendance: ["view", "create", "update", "delete", "approve", "reject", "export", "manage"],
+  break: ["view", "create", "update", "delete", "export", "manage"],
+  department: ["view", "create", "update", "delete", "assign", "manage"],
+  team: ["view", "create", "update", "delete", "assign", "manage"],
+  project: ["view", "create", "update", "delete", "assign", "manage"],
+  campaign: ["view", "create", "update", "delete", "assign", "manage"],
+  shift: ["view", "create", "update", "delete", "assign", "manage"],
+  leave: ["view", "create", "update", "delete", "approve", "reject", "export", "manage"],
+  ticket: ["view", "create", "update", "delete", "approve", "reject", "assign", "export", "manage"],
+  report: ["view", "export"],
+  audit: ["view", "export"],
+  settings: ["manage"],
+  collection: ["view", "create", "update", "delete", "assign", "export", "manage"],
+} as const;
+const permissionKeys = Object.entries(permissionActions)
+  .flatMap(([module, actions]) => actions.map((action) => `${module}.${action}`));
+const allPermissions = permissionKeys;
+const permissions = {
+  "super-admin": allPermissions,
+  hr: [
+    "employee.view", "employee.create", "employee.update", "employee.assign",
+    "attendance.view", "attendance.update", "attendance.approve",
+    "leave.view", "leave.approve", "leave.reject",
+    "ticket.view", "ticket.update", "ticket.assign",
+    "report.view", "report.export", "audit.view",
+  ],
+  admin: [
+    "employee.view", "employee.create", "employee.update", "employee.assign",
+    "department.view", "department.manage", "team.view", "team.manage",
+    "project.view", "project.manage", "campaign.view", "campaign.manage",
+    "shift.view", "shift.manage", "attendance.view", "ticket.view", "ticket.manage",
+    "report.view", "report.export",
+  ],
+  "operations-head": [
+    "employee.view", "attendance.view", "shift.view", "team.view", "project.view",
+    "report.view", "report.export",
+  ],
+  "team-leader": [
+    "employee.view", "attendance.view", "leave.view", "leave.approve", "ticket.view",
+  ],
+  collections: ["collection.view", "collection.manage", "report.view"],
+  "calling-agent": [
+    "attendance.view", "attendance.create", "attendance.update",
+    "break.view", "break.create", "break.update", "leave.create", "ticket.create", "ticket.update",
+  ],
+} as const satisfies Record<string, readonly string[]>;
+const roleInput = z.object({
+  name: z.string().trim().min(1).max(80),
+  description: z.string().trim().max(400),
+  category: z.enum(["management", "agent"]),
+  scope: z.enum(scopes),
+  permissions: z.array(z.enum(permissionKeys as [string, ...string[]])).max(permissionKeys.length).default([]),
+}).strict();
+const timeOfDay = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/u);
+const employeeAccountInput = z.object({
+  employeeId: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9-]{0,79}$/u),
+  name: z.string().trim().min(1).max(120),
+  email: z.string().trim().toLowerCase().max(254).pipe(z.email()),
+  roleKey: z.string().min(1).max(80),
+  department: z.string().trim().min(1).max(120),
+  team: z.string().trim().min(1).max(120),
+  shift: z.object({
+    name: z.string().trim().min(1).max(120),
+    start: timeOfDay,
+    end: timeOfDay,
+  }).strict().refine(({ start, end }) => start !== end),
+}).strict();
+const templates = [
+  { key: "super-admin", name: "Super Admin", category: "management", scope: "organization" },
+  { key: "hr", name: "HR", category: "management", scope: "organization" },
+  { key: "admin", name: "Admin", category: "management", scope: "organization" },
+  { key: "operations-head", name: "Operations Head", category: "management", scope: "department" },
+  { key: "team-leader", name: "Team Leader", category: "management", scope: "team" },
+  { key: "collections", name: "Collection Department", category: "management", scope: "department" },
+  { key: "calling-agent", name: "Calling Agent", category: "agent", scope: "self" },
+] as const;
+
+function requireSuperAdmin(_request: unknown, response: import("express").Response, next: import("express").NextFunction) {
+  if (response.locals.employee.role === "super-admin") return next();
+  response.status(403).json({ error: { code: "FORBIDDEN", message: "Super Admin access is required." } });
+}
+const roleSchema = new Schema({
+  key: { type: String, unique: true, required: true },
+  name: { type: String, required: true },
+  description: { type: String, default: "" },
+  category: { type: String, enum: ["management", "agent"], required: true },
+  scope: { type: String, enum: scopes, required: true },
+  permissions: { type: [String], default: [] },
+  status: { type: String, enum: ["active", "inactive"], default: "active", required: true },
+  createdBy: { type: String, required: true },
+}, { timestamps: true });
+export const WorkforceRole = model("WorkforceRole", roleSchema);
+
+export async function workforceAccess(employee: InstanceType<typeof Employee>) {
+  const key = employee.role === "super-admin" ? "super-admin" : employee.workforceRole ?? "calling-agent";
+  const template = templates.find((item) => item.key === key);
+  const customRole = template ? null : await WorkforceRole.findOne({ key }).lean();
+  const role = template ?? customRole;
+  const active = !customRole || customRole.status === "active";
+  return {
+    roleKey: role?.key ?? "calling-agent",
+    roleName: role?.name ?? "Calling Agent",
+    roleCategory: role?.category ?? "agent",
+    scope: role?.scope ?? "self",
+    permissions: active ? [...(customRole?.permissions ?? permissions[key as keyof typeof permissions] ?? [])] : [],
+  };
+}
+
+function isDuplicate(error: unknown) {
+  return typeof error === "object" && error !== null && "code" in error && error.code === 11000;
+}
+
+function requirePermission(permission: string) {
+  return async (_request: unknown, response: Parameters<Parameters<Router["get"]>[1]>[1], next: Parameters<Parameters<Router["get"]>[1]>[2]) => {
+    const actor: InstanceType<typeof Employee> = response.locals.employee;
+    const access = await workforceAccess(actor);
+    if (actor.role === "super-admin" || access.permissions.includes(permission)) return next();
+    response.status(403).json({ error: { code: "FORBIDDEN", message: "You do not have permission to perform this action." } });
+  };
+}
+
+export function scopedEmployees(actor: InstanceType<typeof Employee>, scope: string) {
+  if (scope === "organization") return { role: { $ne: "super-admin" } };
+  if (scope === "department") return { role: { $ne: "super-admin" }, department: actor.department };
+  if (scope === "team") return { role: { $ne: "super-admin" }, department: actor.department, team: actor.team };
+  if (scope === "project") return { role: { $ne: "super-admin" }, projects: { $in: actor.projects ?? [] } };
+  return { _id: actor._id };
+}
+
+export function scopeAllowsDelegation(actorScope: string, targetScope: string) {
+  if (actorScope === "organization") return true;
+  if (actorScope === "department") return ["self", "team", "department"].includes(targetScope);
+  if (actorScope === "team") return ["self", "team"].includes(targetScope);
+  if (actorScope === "project") return ["self", "project"].includes(targetScope);
+  return targetScope === "self";
+}
+
+const selfScopedPermissions = new Set([
+  "attendance.create", "attendance.update", "break.view", "break.create", "break.update",
+  "leave.create", "ticket.create", "ticket.update",
+]);
+
+export function mayDelegateRole(
+  actor: { scope: string; permissions: string[] },
+  target: { scope: string; permissions: string[] },
+) {
+  return scopeAllowsDelegation(actor.scope, target.scope) &&
+    target.permissions.every((permission) => actor.permissions.includes(permission) ||
+      (target.scope === "self" && selfScopedPermissions.has(permission)));
+}
+
+export async function assignableRole(key: string) {
+  if (key === "super-admin") return null;
+  const template = templates.find((role) => role.key === key);
+  if (template) return { ...template, permissions: [...permissions[template.key]] };
+  return WorkforceRole.findOne({ key, status: "active" }).lean();
+}
+
+export async function provisionEmployee(account: Omit<z.infer<typeof employeeAccountInput>, "roleKey">, roleKey: string) {
+  const password = randomBytes(24).toString("base64url");
+  const passwordHash = await bcrypt.hash(password, 12);
+  const employee = await Employee.create({ ...account, passwordHash, workforceRole: roleKey });
+  return { employeeId: employee.employeeId, email: employee.email, password };
+}
+
+export function mountManagementRoutes(router: Router) {
+  router.get("/management/workforce", requirePermission("employee.view"), async (request, response) => {
+    const actor: InstanceType<typeof Employee> = response.locals.employee;
+    const { scope } = await workforceAccess(actor);
+    const page = z.coerce.number().int().min(1).max(100000).default(1).safeParse(request.query.page);
+    if (!page.success) return response.status(400).json({ error: { code: "INVALID_PAGE", message: "Enter a valid page number." } });
+    const employees = await Employee.aggregate<{
+      employeeId: string; name: string; department: string; team: string; active: boolean; workforceRole?: string;
+    }>([
+      { $match: scopedEmployees(actor, scope) },
+      { $sort: { employeeId: 1 } },
+      { $skip: (page.data - 1) * 50 },
+      { $limit: 51 },
+      { $project: { _id: 0, employeeId: 1, name: 1, department: 1, team: 1, active: 1, workforceRole: 1 } },
+    ]);
+    const rows = employees.slice(0, 50);
+    response.json({ data: {
+      hasNext: employees.length > 50,
+      employees: rows,
+    } });
+  });
+
+  router.get("/management/attendance", requirePermission("attendance.view"), async (request, response) => {
+    const actor: InstanceType<typeof Employee> = response.locals.employee;
+    const access = await workforceAccess(actor);
+    const input = z.object({
+      page: z.coerce.number().int().min(1).max(100000).default(1),
+      date: z.iso.date().optional(),
+      department: z.string().trim().max(120).optional(),
+      team: z.string().trim().max(120).optional(),
+      employeeId: z.string().trim().max(80).optional(),
+      status: z.enum(["working", "on-break", "checked-out", "not-checked-in"]).optional(),
+    }).safeParse(request.query);
+    if (!input.success) return response.status(400).json({ error: { code: "INVALID_FILTER", message: "Check the attendance filters and try again." } });
+    const dateParts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+    }).formatToParts(new Date());
+    const businessDate = `${dateParts.find((part) => part.type === "year")?.value}-${dateParts.find((part) => part.type === "month")?.value}-${dateParts.find((part) => part.type === "day")?.value}`;
+    const date = input.data.date ?? businessDate;
+    const employeeFilters = [
+      scopedEmployees(actor, access.scope),
+      ...(input.data.department ? [{ department: input.data.department }] : []),
+      ...(input.data.team ? [{ team: input.data.team }] : []),
+      ...(input.data.employeeId ? [{ employeeId: input.data.employeeId.toUpperCase() }] : []),
+    ];
+    const match = { $and: employeeFilters };
+    const statusMatch = input.data.status ? { attendanceStatus: input.data.status } : {};
+    const rows = await Employee.aggregate<{
+      employeeId: string; name: string; department: string; team: string; active: boolean;
+      workforceRole?: string; attendanceStatus: string; checkedInAt?: Date; checkedOutAt?: Date;
+    }>([
+      { $match: match },
+      { $lookup: {
+        from: Attendance.collection.name,
+        let: { employeeId: "$_id" },
+        pipeline: [{ $match: { $expr: { $and: [
+          { $eq: ["$employee", "$$employeeId"] },
+          { $eq: ["$businessDate", date] },
+        ] } } }, { $limit: 1 }],
+        as: "dailyAttendance",
+      } },
+      { $addFields: { record: { $arrayElemAt: ["$dailyAttendance", 0] } } },
+      { $addFields: { attendanceStatus: { $ifNull: ["$record.status", "not-checked-in"] } } },
+      { $match: statusMatch },
+      { $sort: { employeeId: 1 } },
+      { $skip: (input.data.page - 1) * 50 },
+      { $limit: 51 },
+      { $project: {
+        _id: 0, employeeId: 1, name: 1, department: 1, team: 1, active: 1,
+        workforceRole: 1, attendanceStatus: 1,
+        checkedInAt: "$record.checkedInAt", checkedOutAt: "$record.checkedOutAt",
+      } },
+    ]);
+    response.json({ data: {
+      date,
+      hasNext: rows.length > 50,
+      employees: rows.slice(0, 50),
+    } });
+  });
+
+  router.get("/admin/permissions", requirePermission("role.manage"), (_request, response) => {
+    response.json({ data: Object.entries(permissionActions).map(([module, actions]) => ({ module, actions })) });
+  });
+  router.get("/admin/roles", requirePermission("role.manage"), async (_request, response) => {
+    const roles = await WorkforceRole.find().sort({ name: 1 }).select("-_id -__v").lean();
+    response.json({ data: [
+      ...templates.map((role) => ({
+        ...role,
+        description: "",
+        permissions: permissions[role.key as keyof typeof permissions],
+        status: "active",
+        createdBy: "system",
+        createdAt: null,
+        updatedAt: null,
+      })),
+      ...roles,
+    ] });
+  });
+  router.post("/admin/roles", requireSuperAdmin, async (request, response) => {
+    const input = roleInput.safeParse(request.body);
+    if (!input.success || (input.data.category === "agent" && input.data.scope !== "self")) {
+      return response.status(400).json({ error: { code: "INVALID_ROLE", message: "Check the role details. Agent roles use self access." } });
+    }
+    const key = input.data.name.replace(/[^\p{L}\p{N}\p{M}]+/gu, "-")
+      .replace(/^-|-$/gu, "").toLowerCase().slice(0, 80);
+    if (!key || templates.some((role) => role.key === key)) {
+      return response.status(409).json({ error: { code: "ROLE_NAME_RESERVED", message: "Choose another role name." } });
+    }
+    try {
+      const role = await WorkforceRole.create({
+        ...input.data, key, createdBy: response.locals.employee.employeeId,
+      });
+      response.status(201).json({ data: {
+        key: role.key, ...input.data, status: role.status, createdBy: role.createdBy,
+        createdAt: role.createdAt, updatedAt: role.updatedAt,
+      } });
+    } catch (error) {
+      if (!isDuplicate(error)) throw error;
+      response.status(409).json({ error: { code: "ROLE_EXISTS", message: "A role with that name already exists." } });
+    }
+  });
+  router.post("/admin/employees", requireSuperAdmin, async (request, response) => {
+    const input = employeeAccountInput.safeParse(request.body);
+    if (!input.success) {
+      return response.status(400).json({ error: { code: "INVALID_ACCOUNT", message: "Enter a valid employee ID, name, email, department, team, and shift with different start and end times." } });
+    }
+    const { roleKey, ...account } = input.data;
+    const role = await assignableRole(roleKey);
+    if (!role) {
+      return response.status(400).json({ error: { code: "INVALID_ROLE", message: "Choose an active employee role." } });
+    }
+    try {
+      const credentials = await provisionEmployee(account, roleKey);
+      return response.status(201).json({ data: { ...credentials, roleName: role.name } });
+    } catch (error) {
+      if (!isDuplicate(error)) throw error;
+      return response.status(409).json({ error: { code: "EMPLOYEE_EXISTS", message: "That ID or email already belongs to an account. Use Assign role for an existing employee." } });
+    }
+  });
+  router.put("/admin/employees/:employeeId/role", requirePermission("employee.assign"), async (request, response) => {
+    const input = z.object({ roleKey: z.string().min(1).max(80) }).strict().safeParse(request.body);
+    if (!input.success || input.data.roleKey === "super-admin") {
+      return response.status(400).json({ error: { code: "INVALID_ROLE", message: "Choose an assignable role." } });
+    }
+    const targetRole = await assignableRole(input.data.roleKey);
+    if (!targetRole) {
+      return response.status(400).json({ error: { code: "INVALID_ROLE", message: "Choose an assignable role." } });
+    }
+    const actor: InstanceType<typeof Employee> = response.locals.employee;
+    const actorAccess = await workforceAccess(actor);
+    if (actor.role !== "super-admin") {
+      if (!mayDelegateRole(actorAccess, targetRole)) {
+        return response.status(403).json({ error: { code: "FORBIDDEN", message: "You cannot assign a role with broader access than your own." } });
+      }
+    }
+    const employee = await Employee.findOneAndUpdate({
+      ...scopedEmployees(actor, actorAccess.scope),
+      employeeId: String(request.params.employeeId).trim().toUpperCase(), role: { $ne: "super-admin" },
+    }, { $set: { workforceRole: input.data.roleKey }, $inc: { authVersion: 1 } });
+    if (!employee) {
+      return response.status(404).json({ error: { code: "EMPLOYEE_NOT_FOUND", message: "No assignable employee matches that ID. To issue new credentials, use Create employee account." } });
+    }
+    response.sendStatus(204);
+  });
+}

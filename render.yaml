@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: nest-workforce-api
+    runtime: node
+    region: singapore
+    plan: 1c-2g
+    numInstances: 2
+    maxShutdownDelaySeconds: 30
+    buildCommand: npm ci --include=dev --no-audit && npm run build -w @nest/api
+    startCommand: npm run start -w @nest/api
+    healthCheckPath: /health/ready
+    envVars:
+      - key: NODE_VERSION
+        value: "24.x"
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: WEB_ORIGIN
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: MONGODB_MAX_POOL_SIZE
+        value: "20"
+      - key: TRUST_PROXY_HOPS
+        value: "1"

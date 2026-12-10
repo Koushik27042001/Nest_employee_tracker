@@ -1,0 +1,44 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - name: Verify API, browser, and concurrent workforce workflows
+        run: |
+          cp .env.example .env
+          export MONGODB_URI="mongodb://127.0.0.1:27017/nest_ci"
+          export JWT_SECRET="$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))')"
+          export SEED_EMPLOYEE_EMAIL="employee@example.com"
+          export SEED_EMPLOYEE_PASSWORD="$(node -e 'process.stdout.write(require("crypto").randomBytes(20).toString("hex"))')"
+          mongo_archive="mongodb-linux-x86_64-ubuntu2404-8.0.16.tgz"
+          curl --fail --silent --show-error --retry 3 "https://fastdl.mongodb.org/linux/$mongo_archive" -o "$RUNNER_TEMP/$mongo_archive"
+          echo "7d67c164da52d31ec144778b40ec9ab6bdaa0c250be020b44dacdcf91a7de3c0  $RUNNER_TEMP/$mongo_archive" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$mongo_archive" -C "$RUNNER_TEMP" "${mongo_archive%.tgz}/bin/mongod"
+          mkdir -p "$RUNNER_TEMP/mongo-data"
+          "$RUNNER_TEMP/${mongo_archive%.tgz}/bin/mongod" --bind_ip 127.0.0.1 --dbpath "$RUNNER_TEMP/mongo-data" --logpath "$RUNNER_TEMP/mongod.log" --fork
+          npm run bootstrap:employee -w @nest/api
+          npm run start -w @nest/api &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-all-errors http://localhost:4000/health/ready
+          node tests/workforce-smoke.mjs
+          export E2E_EMPLOYEE_EMAIL="browser@example.com"
+          export E2E_EMPLOYEE_PASSWORD="$SEED_EMPLOYEE_PASSWORD"
+          SEED_EMPLOYEE_ID=NEST-AGT-0002 SEED_EMPLOYEE_EMAIL="$E2E_EMPLOYEE_EMAIL" npm run bootstrap:employee -w @nest/api
+          npx playwright test
+          node tests/workforce-load.mjs
+      - run: npm audit --audit-level=high

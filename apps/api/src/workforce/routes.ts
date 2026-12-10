@@ -1,0 +1,317 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import bcrypt from "bcrypt";
+import { parse as parseCookie } from "cookie";
+import { json, Router } from "express";
+import { z } from "zod";
+import { employeeRateLimitKey, sharedRateLimit } from "../rate-limit.ts";
+import { csrfCookie, jwtAuth, jwtCookie, newCsrfToken, nowSeconds } from "./jwt.ts";
+import type { AuthClaims, Revocations } from "./jwt.ts";
+import { AccountActivationToken, Attendance, Employee, PasswordResetToken } from "./models.ts";
+import { mountManagementRoutes, workforceAccess } from "./management.ts";
+import { mountExtendedRoutes } from "./modules.ts";
+import { employeeProfile, mountProfileRoutes } from "./profile.ts";
+import { matchesSuperAdmin } from "./super-admin.ts";
+import type { SuperAdminIdentity } from "./super-admin.ts";
+import { attendanceTotals, businessDate } from "./time.ts";
+
+const passwordInput = z.string().min(1).refine((value) => Buffer.byteLength(value) <= 72);
+const authInput = z.object({
+  identifier: z.string().trim().min(1).max(254),
+  password: passwordInput,
+}).strict();
+const changePasswordInput = z.object({
+  currentPassword: passwordInput,
+  newPassword: passwordInput.refine((value) => value.length >= 14),
+}).strict().refine((input) => input.currentPassword !== input.newPassword);
+const categories = ["Lunch Break", "Tea Break", "Short Break", "Personal Break", "Washroom Break", "Emergency Break", "Technical Break", "Other"] as const;
+const breakInput = z.object({ category: z.enum(categories) }).strict();
+const checkoutInput = z.object({ closeBreak: z.boolean().optional() }).strict();
+const dummyHash = bcrypt.hashSync(newCsrfToken(), 12);
+
+function error(status: number, code: string, message: string) {
+  return { status, body: { error: { code, message } } };
+}
+const conflict = error(409, "ATTENDANCE_CONFLICT", "Your attendance state changed or this action is unavailable. Refresh and try again.");
+const invalid = error(400, "VALIDATION_ERROR", "Check the submitted fields and try again.");
+const unauthorized = error(401, "UNAUTHENTICATED", "Sign in to continue.");
+
+const attendanceProjection = "-employee -__v -createdAt -updatedAt";
+
+function recentAttendance(employeeId: string) {
+  return Attendance.find({ employee: employeeId })
+    .sort({ businessDate: -1 }).limit(31).select(attendanceProjection).lean();
+}
+
+export function workforceRoutes(options: {
+  secret: string;
+  revocations: Revocations;
+  secure: boolean;
+  origin: string;
+  superAdmin?: SuperAdminIdentity;
+}) {
+  const router = Router();
+  const auth = jwtAuth(options.secret);
+  const cookie = { httpOnly: true, sameSite: "lax" as const, secure: options.secure, path: "/" };
+  router.use((_request, response, next) => {
+    response.setHeader("Cache-Control", "no-store");
+    next();
+  });
+  router.use(sharedRateLimit("api-source", 2400, 60_000, "Too many requests. Wait a moment and try again."));
+  router.use(json({ limit: "64kb" }));
+  router.use(async (request, response, next) => {
+    const cookies = parseCookie(request.headers.cookie ?? "");
+    response.locals.claims = await auth.verify(cookies[jwtCookie]);
+    response.locals.csrf = cookies[csrfCookie];
+    next();
+  });
+  router.post("/auth/forgot-password", async (request, response) => {
+    const input = z.object({ identifier: z.string().trim().min(1).max(254) }).strict().safeParse(request.body);
+    if (input.success) {
+      const employee = await Employee.findOne({
+        $or: [{ employeeId: input.data.identifier.toUpperCase() }, { email: input.data.identifier.toLowerCase() }],
+        active: true,
+      }).select("_id");
+      if (employee) {
+        const raw = randomBytes(32).toString("hex");
+        await PasswordResetToken.deleteMany({ employee: employee._id, usedAt: null });
+        await PasswordResetToken.create({
+          employee: employee._id,
+          digest: createHash("sha256").update(raw).digest("hex"),
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        });
+      }
+    }
+    response.status(202).json({ data: { message: "If the account exists, password reset instructions have been sent." } });
+  });
+  router.post("/auth/reset-password", async (request, response) => {
+    const input = z.object({
+      token: z.string().regex(/^[a-f0-9]{64}$/u),
+      newPassword: z.string().min(14).refine((value) => Buffer.byteLength(value) <= 72),
+    }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Invalid reset request." } });
+    const digest = createHash("sha256").update(input.data.token).digest("hex");
+    const token = await PasswordResetToken.findOne({ digest, usedAt: null, expiresAt: { $gt: new Date() } });
+    if (!token) return response.status(400).json({ error: { code: "INVALID_OR_EXPIRED_TOKEN", message: "The reset link is invalid or expired." } });
+    await Employee.updateOne({ _id: token.employee }, { $set: { passwordHash: await bcrypt.hash(input.data.newPassword, 12) }, $inc: { authVersion: 1 } });
+    await PasswordResetToken.updateOne({ _id: token._id, usedAt: null }, { $set: { usedAt: new Date() } });
+    response.sendStatus(204);
+  });
+  router.post("/auth/activate-account", async (request, response) => {
+    const input = z.object({
+      token: z.string().regex(/^[a-f0-9]{64}$/u),
+      password: z.string().min(14).refine((value) => Buffer.byteLength(value) <= 72),
+    }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Invalid activation request." } });
+    const digest = createHash("sha256").update(input.data.token).digest("hex");
+    const now = new Date();
+    const token = await AccountActivationToken.findOneAndUpdate(
+      { digest, usedAt: null, expiresAt: { $gt: now } }, { $set: { usedAt: now } },
+    );
+    if (!token) return response.status(400).json({ error: { code: "INVALID_OR_EXPIRED_TOKEN", message: "The activation link is invalid or expired." } });
+    const result = await Employee.updateOne(
+      { _id: token.employee, active: false, activationRequired: true, role: { $ne: "super-admin" } },
+      { $set: { passwordHash: await bcrypt.hash(input.data.password, 12), active: true, activationRequired: false }, $inc: { authVersion: 1 } },
+    );
+    if (!result.modifiedCount) return response.status(400).json({ error: { code: "INVALID_OR_EXPIRED_TOKEN", message: "The activation link is invalid or expired." } });
+    response.sendStatus(204);
+  });
+  router.get("/auth/csrf-token", (_request, response) => {
+    const claims: AuthClaims | null = response.locals.claims;
+    const previous: string | undefined = response.locals.csrf;
+    const token = claims?.csrf ?? (previous && /^[a-f0-9]{64}$/u.test(previous) ? previous : newCsrfToken());
+    response.cookie(csrfCookie, token, { ...cookie, maxAge: 30 * 60_000 });
+    response.json({ data: { token } });
+  });
+  router.use((request, response, next) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return next();
+    const token = request.get("X-CSRF-Token");
+    const claims: AuthClaims | null = response.locals.claims;
+    const expected: string | undefined = claims?.csrf ?? response.locals.csrf;
+    if (request.get("Origin") !== options.origin || !token || !expected ||
+      Buffer.byteLength(token) !== Buffer.byteLength(expected) ||
+      !timingSafeEqual(Buffer.from(token), Buffer.from(expected))) {
+      response.status(403).json({ error: { code: "CSRF_INVALID", message: "Refresh the page and try again." } });
+      return;
+    }
+    next();
+  });
+  const loginMessage = "Too many sign-in attempts. Try again later.";
+  const loginSourceLimit = sharedRateLimit("login-source", 200, 15 * 60_000, loginMessage);
+  const loginAccountLimit = sharedRateLimit("login-account", 15, 15 * 60_000, loginMessage, {
+    keyGenerator: (_request, response) => response.locals.loginKey,
+  });
+  router.post("/auth/login", loginSourceLimit, async (request, response, next) => {
+    const input = authInput.safeParse(request.body);
+    if (!input.success) return response.status(invalid.status).json(invalid.body);
+    const { identifier } = input.data;
+    const employee = await Employee.findOne({
+      $or: [{ employeeId: identifier.toUpperCase() }, { email: identifier.toLowerCase() }],
+    }).select("+passwordHash");
+    response.locals.loginEmployee = employee;
+    response.locals.loginInput = input.data;
+    response.locals.loginKey = employee ? `employee:${employee.id}` : `identifier:${identifier.toLowerCase()}`;
+    next();
+  }, loginAccountLimit, async (_request, response) => {
+    const employee: InstanceType<typeof Employee> | null = response.locals.loginEmployee;
+    const { password }: z.infer<typeof authInput> = response.locals.loginInput;
+    const verified = await bcrypt.compare(password, employee?.passwordHash ?? dummyHash);
+    if (!verified || !employee?.active || employee.activationRequired) {
+      return response.status(401).json({ error: { code: "INVALID_CREDENTIALS", message: "Employee ID, email, or password is incorrect." } });
+    }
+    if (employee.role === "super-admin" && !matchesSuperAdmin(options.superAdmin, employee)) {
+      return response.status(401).json({ error: { code: "INVALID_CREDENTIALS", message: "Employee ID, email, or password is incorrect." } });
+    }
+    const issued = await auth.issue(employee.id, employee.authVersion, employee.role === "super-admin" ? true : undefined);
+    response.cookie(jwtCookie, issued.token, { ...cookie, maxAge: issued.maxAge });
+    response.cookie(csrfCookie, issued.csrf, { ...cookie, maxAge: issued.maxAge });
+    response.clearCookie("nest.sid", cookie);
+    response.json({ data: { employee: { ...employeeProfile(employee), ...await workforceAccess(employee) }, token: issued.csrf } });
+  });
+  router.post("/auth/logout", async (_request, response) => {
+    const claims: AuthClaims | null = response.locals.claims;
+    if (claims) await options.revocations.add(claims.jti, Math.max(1, claims.absolute - nowSeconds()));
+    response.clearCookie(jwtCookie, cookie).clearCookie(csrfCookie, cookie).sendStatus(204);
+  });
+  router.use(async (request, response, next) => {
+    const claims: AuthClaims | null = response.locals.claims;
+    if (!claims || await options.revocations.has(claims.jti)) {
+      return response.status(unauthorized.status).json(unauthorized.body);
+    }
+    const employee = await Employee.findOne({ _id: claims.sub, active: true, authVersion: claims.version });
+    if (!employee || (employee.role === "super-admin" && (!claims.adminVerified || !matchesSuperAdmin(options.superAdmin, employee)))) {
+      return response.status(unauthorized.status).json(unauthorized.body);
+    }
+    response.locals.employee = employee;
+    if (request.method === "GET" && auth.shouldRenew(claims)) {
+      const renewed = await auth.renew(claims);
+      response.cookie(jwtCookie, renewed.token, { ...cookie, maxAge: renewed.maxAge });
+    }
+    next();
+  });
+  router.use(sharedRateLimit("employee-write", 60, 60_000, "Too many changes. Wait a moment and try again.", {
+    keyGenerator: employeeRateLimitKey,
+    skip: (request) => ["GET", "HEAD", "OPTIONS"].includes(request.method),
+  }));
+  router.get("/auth/me", async (_request, response) => {
+    const employee: InstanceType<typeof Employee> = response.locals.employee;
+    response.json({ data: { ...employeeProfile(employee), ...await workforceAccess(employee) } });
+  });
+  router.get("/admin/status", (_request, response) => {
+    const employee: InstanceType<typeof Employee> = response.locals.employee;
+    if (employee.role !== "super-admin") {
+      return response.status(403).json({ error: { code: "FORBIDDEN", message: "Super Admin access is required." } });
+    }
+    response.json({ data: { employeeId: employee.employeeId, role: employee.role, mfaRequired: false } });
+  });
+  mountManagementRoutes(router);
+  mountProfileRoutes(router);
+  const passwordLimit = sharedRateLimit("password-change", 8, 15 * 60_000, "Too many password change attempts. Try again later.", {
+    keyGenerator: employeeRateLimitKey,
+  });
+  router.post("/auth/change-password", passwordLimit, async (request, response) => {
+    if (response.locals.employee.role === "super-admin") {
+      return response.status(403).json({ error: { code: "MANAGED_CREDENTIAL", message: "The developer rotates the Super Admin password through the bootstrap command." } });
+    }
+    const input = changePasswordInput.safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: {
+      code: "VALIDATION_ERROR", message: "Use a different password with at least 14 characters and at most 72 UTF-8 bytes.",
+    } });
+    const claims: AuthClaims = response.locals.claims;
+    const filter = { _id: claims.sub, active: true, authVersion: claims.version };
+    const employee = await Employee.findOne(filter).select("+passwordHash");
+    if (!employee) return response.status(unauthorized.status).json(unauthorized.body);
+    if (!await bcrypt.compare(input.data.currentPassword, employee.passwordHash)) {
+      return response.status(400).json({ error: { code: "INVALID_PASSWORD", message: "The current password is incorrect." } });
+    }
+    const replacement = await bcrypt.hash(input.data.newPassword, 12);
+    const updated = await Employee.updateOne(filter, { $set: { passwordHash: replacement }, $inc: { authVersion: 1 } });
+    if (!updated.modifiedCount) return response.status(unauthorized.status).json(unauthorized.body);
+    response.clearCookie(jwtCookie, cookie).clearCookie(csrfCookie, cookie).sendStatus(204);
+  });
+  router.post("/auth/logout-all", async (_request, response) => {
+    const claims: AuthClaims = response.locals.claims;
+    await Employee.updateOne({ _id: claims.sub, authVersion: claims.version }, { $inc: { authVersion: 1 } });
+    response.clearCookie(jwtCookie, cookie).clearCookie(csrfCookie, cookie).sendStatus(204);
+  });
+  mountExtendedRoutes(router);
+  router.use(["/attendance", "/breaks"], async (_request, response, next) => {
+    const access = await workforceAccess(response.locals.employee);
+    if (access.scope === "self") return next();
+    response.status(403).json({ error: { code: "FORBIDDEN", message: "Personal attendance is available in employee self-service." } });
+  });
+  router.get(["/attendance/current", "/attendance/overview"], async (request, response) => {
+    const employee: InstanceType<typeof Employee> = response.locals.employee;
+    const date = businessDate(new Date(), employee.shift!);
+    const withHistory = !/^\/attendance\/current\/?$/iu.test(request.path);
+    const [record, history] = await Promise.all([
+      Attendance.findOne({
+        employee: employee.id,
+        $or: [{ checkedOutAt: null }, { businessDate: date }],
+      }).sort({ checkedOutAt: 1 }).select(attendanceProjection).lean(),
+      withHistory ? recentAttendance(employee.id) : [],
+    ]);
+    const now = new Date();
+    response.json({ data: {
+      record: record && { ...record, totals: attendanceTotals(record, now) },
+      businessDate: date,
+      serverTime: now,
+      ...(withHistory ? { history: history.map((item) => ({ ...item, totals: attendanceTotals(item, now) })) } : {}),
+    } });
+  });
+  router.get(["/attendance/me", "/breaks/me"], async (_request, response) => {
+    const records = await recentAttendance(response.locals.employee.id);
+    const now = new Date();
+    response.json({ data: records.map((record) => ({ ...record, totals: attendanceTotals(record, now) })) });
+  });
+  router.post("/attendance/check-in", async (_request, response) => {
+    const employee: InstanceType<typeof Employee> = response.locals.employee;
+    const now = new Date();
+    try {
+      await Attendance.create({
+        employee: response.locals.employee.id, businessDate: businessDate(now, employee.shift!),
+        checkedInAt: now, checkedOutAt: null, status: "working",
+      });
+    } catch (cause) {
+      if (typeof cause === "object" && cause !== null && "code" in cause && cause.code === 11000) {
+        return response.status(conflict.status).json(conflict.body);
+      }
+      throw cause;
+    }
+    response.status(201).json({ data: { status: "working" } });
+  });
+  router.post("/breaks/start", async (request, response) => {
+    const input = breakInput.safeParse(request.body);
+    if (!input.success) return response.status(invalid.status).json(invalid.body);
+    const result = await Attendance.updateOne({
+      employee: response.locals.employee.id, checkedOutAt: null, status: "working",
+    }, {
+      $set: { status: "on-break" },
+      $push: { breaks: { category: input.data.category, startedAt: new Date(), endedAt: null } },
+    });
+    if (!result.modifiedCount) return response.status(conflict.status).json(conflict.body);
+    response.status(201).json({ data: { status: "on-break" } });
+  });
+  router.post("/breaks/end", async (_request, response) => {
+    const result = await Attendance.updateOne({
+      employee: response.locals.employee.id, checkedOutAt: null, status: "on-break", "breaks.endedAt": null,
+    }, { $set: { status: "working", "breaks.$.endedAt": new Date() } });
+    if (!result.modifiedCount) return response.status(conflict.status).json(conflict.body);
+    response.json({ data: { status: "working" } });
+  });
+  router.post("/attendance/check-out", async (request, response) => {
+    const input = checkoutInput.safeParse(request.body ?? {});
+    if (!input.success) return response.status(invalid.status).json(invalid.body);
+    const now = new Date();
+    const current = { employee: response.locals.employee.id, checkedOutAt: null };
+    const result = input.data.closeBreak ?
+      await Attendance.updateOne(current, {
+        $set: { checkedOutAt: now, status: "checked-out", "breaks.$[active].endedAt": now },
+      }, { arrayFilters: [{ "active.endedAt": null }] }) :
+      await Attendance.updateOne({ ...current, status: "working" }, {
+        $set: { checkedOutAt: now, status: "checked-out" },
+      });
+    if (!result.modifiedCount) return response.status(conflict.status).json(conflict.body);
+    response.json({ data: { status: "checked-out" } });
+  });
+  return router;
+}

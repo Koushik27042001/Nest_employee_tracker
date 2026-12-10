@@ -1,0 +1,366 @@
+import { useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { api, ApiError, message } from "./api";
+import type { Employee } from "./api";
+import { EmployeeProfile } from "./employee-profile";
+
+type Page = "Workforce" | "Roles" | "My profile";
+type PermissionGroup = { module: string; actions: string[] };
+type Role = {
+  key: string; name: string; description: string; category: string; scope: string;
+  permissions: string[]; status: string; createdBy?: string; createdAt?: string | null;
+};
+type Credentials = { employeeId: string; email: string; roleName: string; password: string };
+type AttendanceRoster = {
+  date: string;
+  hasNext: boolean;
+  employees: {
+    employeeId: string; name: string; department: string; team: string; active: boolean;
+    workforceRole?: string; attendanceStatus: "working" | "on-break" | "checked-out" | "not-checked-in";
+    checkedInAt?: string; checkedOutAt?: string;
+  }[];
+};
+const scopes: Record<string, string> = {
+  self: "Self", team: "Assigned team", department: "Assigned department",
+  project: "Assigned project", organization: "Entire organization",
+};
+const today = () => {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(new Date());
+  return `${parts.find((part) => part.type === "year")?.value}-${parts.find((part) => part.type === "month")?.value}-${parts.find((part) => part.type === "day")?.value}`;
+};
+const attendanceLabels: Record<AttendanceRoster["employees"][number]["attendanceStatus"], string> = {
+  working: "Working", "on-break": "On break", "checked-out": "Checked out", "not-checked-in": "Not checked in",
+};
+const formatTime = new Intl.DateTimeFormat("en-IN", {
+  hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata",
+});
+
+function PermissionMatrix({ groups, selected, onChange }: {
+  groups: PermissionGroup[];
+  selected: Set<string>;
+  onChange: (selected: Set<string>) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
+  const visibleGroups = groups.filter(({ module, actions }) =>
+    module.includes(query) || actions.some((action) => action.includes(query)));
+  const total = groups.reduce((sum, group) => sum + group.actions.length, 0);
+
+  function update(keys: string[], checked: boolean) {
+    const next = new Set(selected);
+    for (const key of keys) {
+      if (checked) next.add(key);
+      else next.delete(key);
+    }
+    onChange(next);
+  }
+
+  return <fieldset className="permission-matrix">
+    <legend>Permission matrix</legend>
+    <div className="permission-toolbar">
+      <label>Filter permissions
+        <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
+          placeholder="Search modules or actions" />
+      </label>
+      <div className="permission-summary">
+        <span className="muted" role="status">{selected.size} of {total} selected</span>
+        <button type="button" className="ghost" disabled={!selected.size} onClick={() => onChange(new Set())}>Clear all</button>
+      </div>
+    </div>
+    {groups.length > 0 && visibleGroups.length === 0 && <p className="muted">No modules match your search.</p>}
+    <div className="permission-modules">
+      {visibleGroups.map(({ module, actions }) => {
+        const keys = actions.map((action) => `${module}.${action}`);
+        const count = keys.filter((key) => selected.has(key)).length;
+        const allSelected = count === keys.length;
+        return <fieldset className="permission-module" key={module}>
+          <legend>{module}</legend>
+          <div className="permission-actions">
+            {actions.map((action, index) => <label className="permission-option" key={action}>
+              <input type="checkbox" checked={selected.has(keys[index])}
+                onChange={(event) => update([keys[index]], event.target.checked)} />
+              {action}
+            </label>)}
+          </div>
+          <button type="button" className="permission-module-toggle" aria-label={`${allSelected ? "Clear" : "Select all"} ${module} permissions`}
+            onClick={() => update(keys, !allSelected)}>{allSelected ? "Clear module" : "Select module"}</button>
+        </fieldset>;
+      })}
+    </div>
+  </fieldset>;
+}
+
+export function Management({ employee, onLogout, onProfileUpdate }: {
+  employee: Employee;
+  onLogout: () => void;
+  onProfileUpdate: (employee: Employee) => void;
+}) {
+  const isSuperAdmin = employee.role === "super-admin";
+  const canViewWorkforce = employee.permissions?.includes("attendance.view") ?? isSuperAdmin;
+  const canManageRoles = employee.permissions?.includes("role.manage") ?? isSuperAdmin;
+  const pages: Page[] = [
+    ...(canViewWorkforce ? ["Workforce" as const] : []),
+    ...(canManageRoles ? ["Roles" as const] : []),
+    "My profile",
+  ];
+  const [page, setPage] = useState<Page>(pages[0]);
+  const [rosterPage, setRosterPage] = useState(1);
+  const [revision, setRevision] = useState(0);
+  const [roles, setRoles] = useState<Role[] | null>(null);
+  const [permissionGroups, setPermissionGroups] = useState<PermissionGroup[]>([]);
+  const [selectedPermissions, setSelectedPermissions] = useState<Set<string>>(() => new Set());
+  const [roleFormVersion, setRoleFormVersion] = useState(0);
+  const [roleCategory, setRoleCategory] = useState("management");
+  const [roster, setRoster] = useState<AttendanceRoster | null>(null);
+  const [filterDate, setFilterDate] = useState(today);
+  const [filterStatus, setFilterStatus] = useState("");
+  const [filterDepartment, setFilterDepartment] = useState("");
+  const [filterTeam, setFilterTeam] = useState("");
+  const [filterEmployeeId, setFilterEmployeeId] = useState("");
+  const [appliedDate, setAppliedDate] = useState(today);
+  const [appliedStatus, setAppliedStatus] = useState("");
+  const [appliedDepartment, setAppliedDepartment] = useState("");
+  const [appliedTeam, setAppliedTeam] = useState("");
+  const [appliedEmployeeId, setAppliedEmployeeId] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const [accountRole, setAccountRole] = useState("");
+  const [credentials, setCredentials] = useState<Credentials | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    function fail(cause: unknown) {
+      if (!active) return;
+      if (cause instanceof ApiError && cause.status === 401) onLogout();
+      else setError(message(cause));
+    }
+    if (page === "Workforce") {
+      const query = new URLSearchParams({ page: String(rosterPage), date: appliedDate });
+      if (appliedStatus) query.set("status", appliedStatus);
+      if (appliedDepartment) query.set("department", appliedDepartment);
+      if (appliedTeam) query.set("team", appliedTeam);
+      if (appliedEmployeeId) query.set("employeeId", appliedEmployeeId);
+      void api<AttendanceRoster>(`/management/attendance?${query.toString()}`).then((data) => {
+        if (active) setRoster(data);
+      }).catch(fail);
+    }
+    if (canManageRoles && page === "Roles") {
+      void Promise.all([
+        api<Role[]>("/admin/roles"),
+        api<PermissionGroup[]>("/admin/permissions"),
+      ]).then(([roleData, permissions]) => {
+        if (!active) return;
+        setRoles(roleData);
+        setPermissionGroups(permissions);
+      }).catch(fail);
+    }
+    return () => { active = false; };
+  }, [page, canManageRoles, appliedDate, appliedStatus, appliedDepartment, appliedTeam, appliedEmployeeId, rosterPage, revision, onLogout]);
+
+  async function submit<T>(
+    path: string, body: object, method: string, success: string, form?: HTMLFormElement, afterSuccess?: (result: T) => void,
+  ) {
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const { token } = await api<{ token: string }>("/auth/csrf-token");
+      const result = await api<T>(path, body, token, method);
+      form?.reset();
+      setNotice(success);
+      setRevision((value) => value + 1);
+      afterSuccess?.(result);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) onLogout();
+      else setError(message(cause));
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+
+  function createRole(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const body = {
+      name: data.get("name"),
+      description: data.get("description"),
+      category: data.get("category"),
+      scope: data.get("category") === "agent" ? "self" : data.get("scope"),
+      permissions: [...selectedPermissions],
+    };
+    void submit<Role>("/admin/roles", body, "POST", "Role created.", form, (role) => {
+      setSelectedPermissions(new Set());
+      setRoleFormVersion((version) => version + 1);
+      setRoleCategory("management");
+      setRoles((current) => [...(current ?? []), role]);
+      setAccountRole(role.key);
+    });
+  }
+
+  function assignRole(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const employeeId = encodeURIComponent(String(data.get("employeeId")).trim());
+    void submit(`/admin/employees/${employeeId}/role`, { roleKey: data.get("roleKey") }, "PUT", "Role assigned.", form);
+  }
+
+  function createAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const body = {
+      employeeId: data.get("employeeId"),
+      name: data.get("name"),
+      email: data.get("email"),
+      department: data.get("department"),
+      team: data.get("team"),
+      roleKey: accountRole,
+      shift: { name: data.get("shiftName"), start: data.get("shiftStart"), end: data.get("shiftEnd") },
+    };
+    void submit<Credentials>("/admin/employees", body, "POST", "Employee account created.", form, setCredentials);
+  }
+
+  return <div className="workspace">
+    <aside className="sidebar">
+      <div className="brand"><img src="/NEST_India_Logo.svg" width={1454} height={465} alt="NEST India" /></div>
+      <nav aria-label="Management navigation">{pages.map((item) =>
+        <button key={item} className={page === item ? "selected" : ""} aria-current={page === item ? "page" : undefined}
+          disabled={busy}
+          onClick={() => { setPage(item); setError(""); setNotice(""); if (item !== "Roles") setCredentials(null); }}>{item}</button>)}</nav>
+      <div className="sidebar-foot"><div><strong>{employee.name}</strong><small>{employee.roleName ?? "Super Admin"}</small></div></div>
+    </aside>
+    <div className="content">
+      <header className="topbar"><span>{employee.roleName ?? "Super Admin"}</span>
+        <button className="ghost" disabled={busy} onClick={() => void submit("/auth/logout", {}, "POST", "", undefined, onLogout)}>Sign out</button>
+      </header>
+      <main className="main">
+        <div className="page-title"><h1>{page}</h1></div>
+        {error && <p className="error" role="alert">{error}</p>}
+        {notice && <p role="status">{notice}</p>}
+        {page === "Workforce" && <section className="panel">
+          <div className="section-heading"><h2>Organization attendance</h2>
+            <button className="secondary" onClick={() => setRevision((value) => value + 1)}>Refresh</button></div>
+          <div className="profile-grid" style={{ marginBlock: "1rem" }}>
+            <label>Business date<input type="date" value={filterDate} onChange={(event) => setFilterDate(event.target.value)} /></label>
+            <label>Attendance status<select value={filterStatus} onChange={(event) => setFilterStatus(event.target.value)}>
+              <option value="">All statuses</option>
+              {Object.entries(attendanceLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select></label>
+            <label>Department<input value={filterDepartment} onChange={(event) => setFilterDepartment(event.target.value)} maxLength={120} /></label>
+            <label>Team<input value={filterTeam} onChange={(event) => setFilterTeam(event.target.value)} maxLength={120} /></label>
+            <label>Employee ID<input value={filterEmployeeId} onChange={(event) => setFilterEmployeeId(event.target.value)} maxLength={80} /></label>
+            <button className="secondary" onClick={() => {
+              setRosterPage(1);
+              setAppliedDate(filterDate);
+              setAppliedStatus(filterStatus);
+              setAppliedDepartment(filterDepartment);
+              setAppliedTeam(filterTeam);
+              setAppliedEmployeeId(filterEmployeeId);
+            }}>Apply filters</button>
+          </div>
+          {roster && <><p className="muted">Attendance for {roster.date} · times shown in Asia/Kolkata</p>
+            <div className="table-wrap"><table>
+              <thead><tr><th>Employee</th><th>Department</th><th>Team</th><th>Status</th><th>Check in</th><th>Check out</th></tr></thead>
+              <tbody>{roster.employees.map((row) => <tr key={row.employeeId}>
+                <td>{row.name} · {row.employeeId}</td><td>{row.department}</td><td>{row.team}</td>
+                <td>{!row.active ? "Inactive" : attendanceLabels[row.attendanceStatus]}</td>
+                <td>{row.checkedInAt ? formatTime.format(new Date(row.checkedInAt)) : "—"}</td>
+                <td>{row.checkedOutAt ? formatTime.format(new Date(row.checkedOutAt)) : "—"}</td>
+              </tr>)}</tbody>
+            </table></div>
+            {roster.employees.length === 0 && <p className="muted">No employees found for these filters.</p>}
+            <div className="actions">
+              <button className="secondary" disabled={rosterPage === 1} onClick={() => setRosterPage(rosterPage - 1)}>Previous</button>
+              <button className="secondary" disabled={!roster.hasNext} onClick={() => setRosterPage(rosterPage + 1)}>Next</button>
+            </div></>}
+        </section>}
+        {page === "Roles" && canManageRoles && <>
+          <section className="panel">
+            <h2>Role directory</h2>
+            <div className="table-wrap"><table>
+              <thead><tr><th>Role</th><th>Category</th><th>Access scope</th><th>Status</th><th>Created by</th><th>Created</th><th>Permissions</th></tr></thead>
+              <tbody>{roles?.map((role) => <tr key={role.key}><td>{role.name}</td><td>{role.category}</td>
+                <td>{scopes[role.scope] ?? role.scope}</td><td>{role.status}</td><td>{role.createdBy ?? "—"}</td>
+                <td>{role.createdAt ? new Date(role.createdAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td>
+                <td>{role.permissions.join(", ")}</td></tr>)}</tbody>
+            </table></div>
+          </section>
+          {isSuperAdmin && <div className="overview-grid role-management">
+            <section className="panel profile role-editor"><form onSubmit={createRole}>
+              <h2>Create role</h2>
+              <div className="role-fields">
+                <label>Role name<input name="name" required maxLength={80} /></label>
+                <label>Description<input name="description" maxLength={400} /></label>
+                <label>Employee category<select name="category" value={roleCategory} onChange={(event) => setRoleCategory(event.target.value)}>
+                  <option value="management">Management</option><option value="agent">Agent</option>
+                </select></label>
+                <label>Access scope<select key={roleCategory} name="scope" disabled={roleCategory === "agent"}>
+                  {Object.entries(scopes).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+                </select></label>
+              </div>
+              {permissionGroups.length > 0
+                ? <PermissionMatrix key={roleFormVersion} groups={permissionGroups} selected={selectedPermissions} onChange={setSelectedPermissions} />
+                : <p className="muted">{error ? "Permissions could not be loaded." : "Loading permissions…"}</p>}
+              <button className="primary" disabled={busy || !permissionGroups.length}>Create role</button>
+            </form></section>
+            <section className="panel profile"><form onSubmit={assignRole}>
+              <h2>Assign role</h2>
+              <p className="muted">Use the ID of an existing employee. They keep their current password.</p>
+              <label>Employee ID<input name="employeeId" required maxLength={80} /></label>
+              <label>Role<select name="roleKey" required><option value="">Choose a role</option>{roles?.filter((role) => role.key !== "super-admin")
+                .map((role) => <option key={role.key} value={role.key}>{role.name}</option>)}</select></label>
+              <button className="primary" disabled={busy}>Assign role</button>
+            </form></section>
+            <section className="panel profile"><form onSubmit={createAccount}>
+              <h2>Create employee account</h2>
+              <label><span id="employee-role-label">Employee role</span>
+                <select aria-labelledby="employee-role-label" required value={accountRole} onChange={(event) => setAccountRole(event.target.value)}>
+                <option value="">Choose a role</option>
+                {(["agent", "management"] as const).map((category) =>
+                  <optgroup key={category} label={category === "agent" ? "Agent roles" : "Management roles"}>
+                    {roles?.filter((role) => role.category === category && role.status === "active" && role.key !== "super-admin")
+                      .map((role) => <option key={role.key} value={role.key}>{role.name}</option>)}
+                  </optgroup>)}
+              </select></label>
+              <label>New employee ID<input name="employeeId" placeholder="NEST-MGT-0002" required maxLength={80} /></label>
+              <label>Full name<input name="name" required maxLength={120} /></label>
+              <label>Official email<input name="email" type="email" required maxLength={254} /></label>
+              <label>Department<input name="department" required maxLength={120} /></label>
+              <label>Team<input name="team" required maxLength={120} /></label>
+              <label>Shift name<input name="shiftName" required maxLength={120} defaultValue="General shift" /></label>
+              <label>Shift start (IST)<input name="shiftStart" type="time" required defaultValue="09:00" /></label>
+              <label>Shift end (IST)<input name="shiftEnd" type="time" required defaultValue="18:00" /></label>
+              <button className="primary" disabled={busy || !!credentials}>Create account and issue credentials</button>
+            </form></section>
+            {credentials && <section className="panel profile" aria-live="polite">
+              <h2>New sign-in credentials</h2>
+              <p>Share these details privately with the employee. Ask them to change their initial password after signing in.</p>
+              <dl>
+                <dt>Role</dt><dd>{credentials.roleName}</dd>
+                <dt>Employee ID</dt><dd>{credentials.employeeId}</dd>
+                <dt>Email</dt><dd>{credentials.email}</dd>
+              </dl>
+              <label>Initial password<input value={credentials.password} readOnly autoComplete="off" /></label>
+              <button className="secondary" onClick={() => setCredentials(null)}>Hide credentials</button>
+            </section>}
+          </div>}
+        </>}
+        {page === "My profile" && <EmployeeProfile employee={employee} accountBusy={busy} onUpdate={onProfileUpdate}
+          onUnauthenticated={onLogout}
+          onSignOutAll={() => void submit("/auth/logout-all", {}, "POST", "", undefined, onLogout)}
+          onChangePassword={(currentPassword, newPassword) => void submit("/auth/change-password", {
+            currentPassword, newPassword,
+          }, "POST", "Password changed. Signing out.", undefined, onLogout)} />}
+      </main>
+    </div>
+  </div>;
+}

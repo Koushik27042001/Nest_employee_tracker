@@ -1,0 +1,399 @@
+import { StrictMode, useEffect, useState, useRef, useCallback } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { api, ApiError, message } from "./api";
+import type { Employee } from "./api";
+import { EmployeeAvatar, EmployeeProfile } from "./employee-profile";
+import { Management } from "./management";
+import "./styles.css";
+
+type Break = { category: string; startedAt: string; endedAt: string | null };
+type Attendance = { _id: string; businessDate: string; status: "working" | "on-break" | "checked-out"; checkedInAt: string; checkedOutAt: string | null; breaks: Break[]; totals: { elapsed: number; breaks: number; net: number } };
+type Snapshot = { record: Attendance | null; businessDate: string; serverTime: string; history: Attendance[] };
+const categories = ["Lunch Break", "Tea Break", "Short Break", "Personal Break", "Washroom Break", "Emergency Break", "Technical Break", "Other"];
+const timeZone = "Asia/Kolkata";
+const formatTime = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", timeZone });
+const formatDate = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone });
+const statuses = { working: "Working", "on-break": "On break", "checked-out": "Checked out" };
+
+function clock(ms: number) {
+  const seconds = Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0;
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map((value) => String(value).padStart(2, "0")).join(":");
+}
+function duration(start: string, end: string | null, now: number) {
+  const from = Date.parse(start);
+  const to = end ? Date.parse(end) : now;
+  return Number.isFinite(from) && Number.isFinite(to) ? Math.max(0, to - from) : 0;
+}
+function totals(record: Attendance | null, now: number) {
+  if (record?.checkedOutAt) return record.totals;
+  const elapsed = record ? duration(record.checkedInAt, record.checkedOutAt, now) : 0;
+  const breaks = record?.breaks.reduce((sum, item) => sum + duration(item.startedAt, item.endedAt, now), 0) ?? 0;
+  return { elapsed, breaks, net: Math.max(0, elapsed - breaks) };
+}
+function Brand() {
+  return <div className="brand"><img src="/NEST_India_Logo.svg" width={1454} height={465} alt="NEST India" /></div>;
+}
+function Status({ record }: { record: Attendance | null }) {
+  return <span className={`status ${record?.status ?? "idle"}`}><span />{record ? statuses[record.status] : "Not checked in"}</span>;
+}
+function SignIn({ onLogin }: { onLogin: (employee: Employee) => void }) {
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState<"sign-in" | "password-reset" | null>(null);
+  const [notice, setNotice] = useState("");
+  const lock = useRef(false);
+  async function forgotPassword(form: HTMLFormElement) {
+    const identifier = String(new FormData(form).get("identifier") ?? "").trim();
+    if (!identifier) {
+      setNotice("");
+      setError("Enter your Employee ID or email first.");
+      return;
+    }
+    if (lock.current) return;
+    lock.current = true;
+    setPending("password-reset");
+    setError("");
+    setNotice("");
+    try {
+      const { token } = await api<{ token: string }>("/auth/csrf-token");
+      await api<{ message: string }>("/auth/forgot-password", { identifier }, token);
+      setNotice("If the account exists, password reset instructions have been sent.");
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      lock.current = false;
+      setPending(null);
+    }
+  }
+  async function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (lock.current) return;
+    lock.current = true;
+    setNotice("");
+    setPending("sign-in");
+    setError("");
+    const data = new FormData(event.currentTarget);
+    try {
+      const { token } = await api<{ token: string }>("/auth/csrf-token");
+      const result = await api<{ employee: Employee }>("/auth/login", {
+        identifier: data.get("identifier"),
+        password: data.get("password"),
+      }, token);
+      onLogin(result.employee);
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      lock.current = false;
+      setPending(null);
+    }
+  }
+  return <main className="auth">
+    <section className="auth-brand"><Brand /><h1>North Eastern Services for Technology India</h1></section>
+    <section className="auth-form"><form onSubmit={signIn}>
+      <h2>Sign in</h2>
+      <label>Employee ID or official email<input name="identifier" autoComplete="username" required maxLength={254} /></label>
+      <label>Password<input type="password" name="password" autoComplete="current-password" required /></label>
+      {error && <p className="error" role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      <button className="primary" disabled={pending !== null}>{pending === "sign-in" ? "Signing in…" : "Sign in"}</button>
+      <button type="button" className="ghost" disabled={pending !== null} onClick={(event) => {
+        const form = event.currentTarget.form;
+        if (form) void forgotPassword(form);
+      }}>{pending === "password-reset" ? "Requesting reset…" : "Forgot password"}</button>
+    </form></section>
+  </main>;
+}
+
+const pages = ["Overview", "My attendance", "My breaks", "My profile"] as const;
+const icons: Record<(typeof pages)[number], ReactNode> = {
+  Overview: <path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z" />,
+  "My attendance": <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4m10-4v4M3 10h18m-13 6 2 2 5-5" /></>,
+  "My breaks": <path d="M4 7h13v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM17 8h2a2 2 0 0 1 0 4h-2M3 21h17" />,
+  "My profile": <><circle cx="12" cy="8" r="4" /><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2" /></>,
+};
+type WorkspaceProps = {
+  employee: Employee;
+  onLogout: () => void;
+  onProfileUpdate: (employee: Employee) => void;
+};
+
+function formatTimestamp(value: string | null) {
+  const timestamp = value ? Date.parse(value) : NaN;
+  return Number.isFinite(timestamp) ? formatTime.format(timestamp) : "—";
+}
+
+function AttendanceHistory({ records, now }: { records: Attendance[] | null; now: number }) {
+  return <section className="panel history">
+    <h2>Attendance history</h2>
+    {records === null ? <p className="muted">Loading attendance history…</p> : records.length ? (
+      <div className="table-wrap"><table>
+        <thead><tr><th>Date</th><th>Status</th><th>Check in</th><th>Check out</th><th>Net duration</th></tr></thead>
+        <tbody>{records.map((record) => <tr key={record._id}>
+          <td>{record.businessDate}</td><td><Status record={record} /></td>
+          <td>{formatTimestamp(record.checkedInAt)}</td><td>{formatTimestamp(record.checkedOutAt)}</td>
+          <td>{clock(totals(record, now).net)}</td>
+        </tr>)}</tbody>
+      </table></div>
+    ) : <p className="muted">Your attendance records will appear here after your first check-in.</p>}
+  </section>;
+}
+
+function BreakHistory({ records, now }: { records: Attendance[] | null; now: number }) {
+  return <section className="panel history">
+    <h2>Break history</h2>
+    {records === null ? <p className="muted">Loading break history…</p> : records.every((record) => !record.breaks.length) ? (
+      <p className="muted">Your recorded breaks will appear here.</p>
+    ) : <div className="table-wrap"><table>
+      <thead><tr><th>Date</th><th>Category</th><th>Started</th><th>Duration</th></tr></thead>
+      <tbody>{records.flatMap((record) => [...record.breaks].reverse().map((item) => (
+        <tr key={`${record._id}-${item.startedAt}`}>
+          <td>{record.businessDate}</td><td>{item.category}</td><td>{formatTimestamp(item.startedAt)}</td>
+          <td>{clock(duration(item.startedAt, item.endedAt, now))}</td>
+        </tr>
+      )))}</tbody>
+    </table></div>}
+  </section>;
+}
+
+function Confirmation({ title, children, onCancel }: { title: string; children: ReactNode; onCancel: () => void }) {
+  return <dialog ref={(dialog) => { if (dialog && !dialog.open) dialog.showModal(); }}
+    onCancel={onCancel} aria-labelledby="confirmation-title">
+    <h2 id="confirmation-title">{title}</h2>
+    {children}
+  </dialog>;
+}
+
+function Workspace({ employee, onLogout, onProfileUpdate }: WorkspaceProps) {
+  const [page, setPage] = useState<(typeof pages)[number]>("Overview");
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [localTime, setLocalTime] = useState(Date.now);
+  const [offset, setOffset] = useState(0);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [category, setCategory] = useState(categories[0]);
+  const [confirmation, setConfirmation] = useState<"checkout" | "logout" | "logout-all" | null>(null);
+  const lock = useRef(false);
+  const requestVersion = useRef(0);
+  const now = localTime + offset;
+  const record = snapshot?.record ?? null;
+  const history = snapshot?.history ?? null;
+  const active = record?.status === "working" || record?.status === "on-break";
+  const currentBreak = record?.breaks.find((item) => !item.endedAt);
+  const summary = totals(record, now);
+
+  const refresh = useCallback(async () => {
+    const version = ++requestVersion.current;
+    try {
+      const result = await api<Snapshot>("/attendance/overview");
+      if (version !== requestVersion.current) return;
+      const receivedAt = Date.now();
+      const serverTime = Date.parse(result.serverTime);
+      setSnapshot(result);
+      setLocalTime(receivedAt);
+      setOffset(Number.isFinite(serverTime) ? serverTime - receivedAt : 0);
+      setError("");
+    } catch (cause) {
+      if (version !== requestVersion.current) return;
+      if (cause instanceof ApiError && cause.status === 401) onLogout();
+      else setError(message(cause));
+    }
+  }, [onLogout]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setLocalTime(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    function onFocus() {
+      if (!lock.current) void refresh();
+    }
+    window.addEventListener("focus", onFocus);
+    return () => {
+      requestVersion.current++;
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [refresh]);
+
+  async function submit(path: string, body: object = {}, options: { signOut?: boolean; checkOutFirst?: boolean } = {}) {
+    if (lock.current) return;
+    lock.current = true;
+    requestVersion.current++;
+    setBusy(true);
+    setError("");
+    try {
+      const { token } = await api<{ token: string }>("/auth/csrf-token");
+      if (options.checkOutFirst) {
+        await api("/attendance/check-out", { closeBreak: true }, token);
+        await refresh();
+      }
+      await api(path, body, token);
+      if (options.signOut) onLogout();
+      else await refresh();
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) onLogout();
+      else setError(message(cause));
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+
+  function requestSignOut(all = false) {
+    if (!snapshot || active || all) setConfirmation(all ? "logout-all" : "logout");
+    else void submit("/auth/logout", {}, { signOut: true });
+  }
+
+  function confirm(checkOut: boolean) {
+    setConfirmation(null);
+    if (confirmation === "checkout") void submit("/attendance/check-out", { closeBreak: true });
+    else void submit(confirmation === "logout-all" ? "/auth/logout-all" : "/auth/logout", {}, {
+      signOut: true, checkOutFirst: checkOut,
+    });
+  }
+
+  return <div className="workspace">
+    <aside className="sidebar">
+      <Brand />
+      <nav aria-label="Workspace navigation">{pages.map((item) => (
+        <button key={item} className={page === item ? "selected" : ""} aria-current={page === item ? "page" : undefined}
+          onClick={() => setPage(item)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">{icons[item]}</svg>{item}
+        </button>
+      ))}</nav>
+      <div className="sidebar-foot"><EmployeeAvatar employee={employee} />
+        <div><strong>{employee.name}</strong><small>{employee.employeeId}</small></div>
+      </div>
+    </aside>
+    <div className="content">
+      <header className="topbar">
+        <span>Workspace <span className="separator">/</span> {page}</span>
+        <button className="ghost" disabled={busy} onClick={() => requestSignOut()}>Sign out</button>
+      </header>
+      <main className="main">
+        <div className="page-title">
+          <div><p className="date">{formatDate.format(now)}</p>
+            <h1>{page === "Overview" ? `Welcome, ${employee.name.trim().split(/\s+/u)[0]}` : page}</h1>
+          </div>
+          <span className="timezone">{formatTime.format(now)} IST</span>
+        </div>
+        {error && <p className="error" role="alert">{error}</p>}
+        {page === "Overview" && <>
+          <div className="overview-grid">
+            <section className="panel attendance">
+              <div className="section-heading"><h2>Today's attendance</h2>{snapshot && <Status record={record} />}</div>
+              <p className="card-label">Net working time</p>
+              <strong className="timer">{snapshot ? clock(summary.net) : "—"}</strong>
+              <p className="muted">{!snapshot ? (error ? "Attendance could not be loaded." : "Loading attendance…") : record
+                ? `Checked in at ${formatTimestamp(record.checkedInAt)}${record.checkedOutAt ? ` · Checked out at ${formatTimestamp(record.checkedOutAt)}` : ""}`
+                : "Start attendance when your shift begins."}</p>
+              <div className="actions">
+                {!snapshot && error && <button className="secondary" disabled={busy} onClick={() => {
+                  setError("");
+                  void refresh();
+                }}>Retry attendance</button>}
+                {snapshot && !record && <button className="primary" disabled={busy}
+                  onClick={() => void submit("/attendance/check-in")}>Check in</button>}
+                {record?.status === "working" && <>
+                  <label className="break-picker">Break category
+                    <select value={category} onChange={(event) => setCategory(event.target.value)}>
+                      {categories.map((item) => <option key={item}>{item}</option>)}
+                    </select>
+                  </label>
+                  <button className="primary" disabled={busy}
+                    onClick={() => void submit("/breaks/start", { category })}>Start break</button>
+                </>}
+                {currentBreak && <button className="primary" disabled={busy}
+                  onClick={() => void submit("/breaks/end")}>End break</button>}
+                {active && <button className="secondary" disabled={busy} onClick={() => {
+                  if (currentBreak) setConfirmation("checkout");
+                  else void submit("/attendance/check-out");
+                }}>Check out</button>}
+              </div>
+            </section>
+            <section className="panel shift">
+              <h2>Assigned shift</h2><strong>{employee.shift.name}</strong>
+              <p className="shift-hours">{employee.shift.start}–{employee.shift.end} IST</p>
+              <dl><dt>Department</dt><dd>{employee.department}</dd><dt>Team</dt><dd>{employee.team}</dd></dl>
+            </section>
+          </div>
+          <div className="metrics">
+            <section className="panel metric"><h2>Elapsed attendance</h2><strong>{snapshot ? clock(summary.elapsed) : "—"}</strong></section>
+            <section className="panel metric"><h2>Total break time</h2><strong>{snapshot ? clock(summary.breaks) : "—"}</strong></section>
+            <section className="panel metric"><h2>Current break</h2>
+              <strong>{currentBreak ? clock(duration(currentBreak.startedAt, null, now)) : "—"}</strong>
+              {currentBreak && <small>{currentBreak.category}</small>}
+            </section>
+          </div>
+          <AttendanceHistory records={history?.slice(0, 5) ?? null} now={now} />
+        </>}
+        {page === "My attendance" && <AttendanceHistory records={history} now={now} />}
+        {page === "My breaks" && <BreakHistory records={history} now={now} />}
+        {page === "My profile" && <EmployeeProfile employee={employee} accountBusy={busy} onUpdate={onProfileUpdate}
+          onUnauthenticated={onLogout} onSignOutAll={() => requestSignOut(true)}
+          onChangePassword={(currentPassword, newPassword) => {
+            void submit("/auth/change-password", { currentPassword, newPassword }, { signOut: true });
+          }} />}
+      </main>
+    </div>
+    {confirmation && <Confirmation title={confirmation === "checkout" ? "Check out and end break?" : "Confirm sign-out"}
+      onCancel={() => setConfirmation(null)}>
+      <p>{confirmation === "checkout" ? "Your current break will end when you check out."
+        : active ? "Your attendance will stay active unless you choose to check out." : "Your session will end."}</p>
+      <div className="actions">
+        <button className="secondary" onClick={() => setConfirmation(null)}>Cancel</button>
+        {confirmation !== "checkout" && <button className="secondary" onClick={() => confirm(false)}>Sign out</button>}
+        {(active || confirmation === "checkout") && <button className="primary" onClick={() => confirm(true)}>
+          {confirmation === "checkout" ? "Check out" : "Check out and sign out"}
+        </button>}
+      </div>
+    </Confirmation>}
+  </div>;
+}
+
+function App() {
+  const [employee, setEmployee] = useState<Employee | null>();
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const logout = useCallback(() => setEmployee(null), []);
+
+  useEffect(() => {
+    let current = true;
+    api<Employee>("/auth/me").then((result) => {
+      if (current) setEmployee(result);
+    }).catch((cause: unknown) => {
+      if (!current) return;
+      if (cause instanceof ApiError && cause.status === 401) {
+        setEmployee(null);
+      } else {
+        setError(cause instanceof ApiError && cause.status === 503
+          ? "The workforce service is temporarily unavailable. Try again in a moment."
+          : message(cause));
+      }
+    });
+    return () => { current = false; };
+  }, [attempt]);
+
+  if (employee === undefined) return <main className="loading">
+    <Brand />
+    {error ? <><p role="alert">{error}</p><button className="secondary" onClick={() => {
+      setError("");
+      setAttempt((value) => value + 1);
+    }}>Try again</button></> : <p role="status">Loading workspace…</p>}
+  </main>;
+  if (!employee) return <SignIn onLogin={setEmployee} />;
+
+  const management = employee.role === "super-admin" || employee.roleCategory === "management";
+  function updateProfile(updated: Employee) {
+    setEmployee((current) => current?.employeeId === updated.employeeId
+      ? { ...updated, roleKey: current.roleKey, roleName: current.roleName, roleCategory: current.roleCategory, scope: current.scope, permissions: current.permissions }
+      : current);
+  }
+  const props = { employee, onLogout: logout, onProfileUpdate: updateProfile };
+  return management ? <Management {...props} /> : <Workspace {...props} />;
+}
+
+const root = document.getElementById("root");
+if (!root) throw new Error("Missing application root");
+createRoot(root).render(<StrictMode><App /></StrictMode>);

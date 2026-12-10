@@ -1,0 +1,435 @@
+import { createHash, randomBytes } from "node:crypto";
+import bcrypt from "bcrypt";
+import type { NextFunction, Request, Response, Router } from "express";
+import { z } from "zod";
+import { assignableRole, mayDelegateRole, provisionEmployee, scopedEmployees, workforceAccess } from "./management.ts";
+import {
+  AccountActivationToken, Announcement, AuditLog, AttendanceCorrection, Campaign,
+  CollectionRecord, Department, Holiday, LeaveBalance, LeavePolicy, LeaveRequest,
+  Notification, PasswordResetToken, Project, Shift, ShiftAssignment, SupportTicket,
+  SystemSetting, Team,
+} from "./models.ts";
+import { Employee, Attendance } from "./models.ts";
+
+function audit(request: Request & { employeeId?: string }, action: string, resourceType: string, resourceId?: string, details?: unknown) {
+  const employee = request.app.locals._unused as { employeeId?: string } | undefined;
+  void AuditLog.create({
+    actorId: request.employeeId ?? employee?.employeeId ?? "system",
+    action,
+    resourceType,
+    resourceId,
+    details: details ?? {},
+    ip: request.ip,
+    userAgent: request.get("User-Agent"),
+  }).catch(() => undefined);
+}
+
+function requirePermission(permission: string) {
+  return async (_request: Request, response: Response, next: NextFunction) => {
+    const actor = response.locals.employee;
+    const access = await workforceAccess(actor);
+    if (actor.role === "super-admin" || access.permissions.includes(permission)) return next();
+    response.status(403).json({ error: { code: "FORBIDDEN", message: "You do not have permission to perform this action." } });
+  };
+}
+
+function paginatedQuery(query: Record<string, unknown>, pageSize = 50) {
+  const page = z.coerce.number().int().min(1).max(100000).default(1).safeParse(query.page);
+  if (!page.success) return null;
+  return { page: page.data, pageSize };
+}
+
+export function mountExtendedRoutes(router: Router) {
+  router.post("/auth/forgot-password", async (request, response) => {
+    const input = z.object({ identifier: z.string().trim().min(1).max(254) }).strict().safeParse(request.body);
+    if (input.success) {
+      const employee = await Employee.findOne({
+        $or: [{ employeeId: input.data.identifier.toUpperCase() }, { email: input.data.identifier.toLowerCase() }],
+        active: true,
+      }).select("_id");
+      if (employee) {
+        const raw = randomBytes(32).toString("hex");
+        await PasswordResetToken.deleteMany({ employee: employee._id, usedAt: null });
+        await PasswordResetToken.create({
+          employee: employee._id,
+          digest: createHash("sha256").update(raw).digest("hex"),
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        });
+      }
+    }
+    response.status(202).json({ data: { message: "If the account exists, password reset instructions have been sent." } });
+  });
+
+  router.post("/auth/reset-password", async (request, response) => {
+    const input = z.object({
+      token: z.string().regex(/^[a-f0-9]{64}$/u),
+      newPassword: z.string().min(14).refine((value) => Buffer.byteLength(value) <= 72),
+    }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Invalid reset request." } });
+    const digest = createHash("sha256").update(input.data.token).digest("hex");
+    const now = new Date();
+    const token = await PasswordResetToken.findOne({ digest, usedAt: null, expiresAt: { $gt: now } });
+    if (!token) return response.status(400).json({ error: { code: "INVALID_OR_EXPIRED_TOKEN", message: "The reset link is invalid or expired." } });
+    const passwordHash = await bcrypt.hash(input.data.newPassword, 12);
+    await Employee.updateOne({ _id: token.employee }, { $set: { passwordHash }, $inc: { authVersion: 1 } });
+    await PasswordResetToken.updateOne({ _id: token._id, usedAt: null }, { $set: { usedAt: now } });
+    response.sendStatus(204);
+  });
+
+  router.get("/auth/sessions", async (_request, response) => {
+    response.json({ data: { active: true, absoluteLifetimeMinutes: 720, renewalEnabled: true } });
+  });
+
+  router.post("/employees/:employeeId/activate", requirePermission("employee.update"), async (request, response) => {
+    const employeeId = String(request.params.employeeId).toUpperCase();
+    const actor = response.locals.employee;
+    const access = await workforceAccess(actor);
+    const employee = await Employee.findOne({
+      ...scopedEmployees(actor, access.scope), employeeId, role: { $ne: "super-admin" },
+      active: false, activationRequired: true,
+    });
+    if (!employee) return response.status(404).json({ error: { code: "EMPLOYEE_NOT_FOUND", message: "No pending employee matches that ID." } });
+    if (actor.role !== "super-admin") {
+      const target = await workforceAccess(employee);
+      if (!mayDelegateRole(access, target)) return response.status(403).json({
+        error: { code: "FORBIDDEN", message: "You cannot activate an employee with broader access than your own." },
+      });
+    }
+    const raw = randomBytes(32).toString("hex");
+    await AccountActivationToken.deleteMany({ employee: employee._id, usedAt: null });
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    await AccountActivationToken.create({ employee: employee._id, digest: createHash("sha256").update(raw).digest("hex"), expiresAt });
+    audit(request, "employee.activate", "employee", employeeId);
+    response.status(202).json({ data: { activationRequired: true, token: raw, expiresAt } });
+  });
+
+  const employeeInput = z.object({
+    employeeId: z.string().trim().toUpperCase().regex(/^NEST-(MGT|AGT)-\d{4,}$/u),
+    name: z.string().trim().min(1).max(120),
+    email: z.email().toLowerCase(),
+    department: z.string().trim().min(1).max(120),
+    team: z.string().trim().min(1).max(120),
+    designation: z.string().trim().max(100).optional(),
+    reportingManager: z.string().trim().max(120).optional(),
+    joiningDate: z.iso.date().optional(),
+    employmentType: z.enum(["Full-time", "Part-time", "Contract", "Internship"]).optional(),
+    workMode: z.enum(["On-site", "Hybrid", "Remote"]).optional(),
+    workforceRole: z.string().trim().max(80).optional(),
+  }).strict();
+
+  router.get("/employees", requirePermission("employee.view"), async (request, response) => {
+    const paging = paginatedQuery(request.query as Record<string, unknown>);
+    if (!paging) return response.status(400).json({ error: { code: "INVALID_PAGE", message: "Enter a valid page number." } });
+    const employee = response.locals.employee;
+    const access = await workforceAccess(employee);
+    const match = access.scope === "organization" ? { role: { $ne: "super-admin" as const } } :
+      access.scope === "department" ? { role: { $ne: "super-admin" }, department: employee.department } :
+      access.scope === "team" ? { role: { $ne: "super-admin" }, department: employee.department, team: employee.team } :
+      access.scope === "project" ? { role: { $ne: "super-admin" }, projects: { $in: employee.projects ?? [] } } : { _id: employee._id };
+    const [rows, total] = await Promise.all([
+      Employee.find(match as never).sort({ employeeId: 1 }).skip((paging.page - 1) * paging.pageSize).limit(paging.pageSize).lean(),
+      Employee.countDocuments(match as never),
+    ]);
+    response.json({ data: { rows, total, page: paging.page, pageSize: paging.pageSize } });
+  });
+
+  router.post("/employees", requirePermission("employee.create"), async (request, response) => {
+    const input = employeeInput.safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the employee details." } });
+    const { workforceRole = "calling-agent", ...account } = input.data;
+    const role = await assignableRole(workforceRole);
+    if (!role) return response.status(400).json({ error: { code: "INVALID_ROLE", message: "Choose an active employee role." } });
+    const actor = response.locals.employee;
+    const access = await workforceAccess(actor);
+    const inScope = access.scope === "organization" ||
+      (account.department === actor.department && (access.scope === "department" ||
+        (access.scope === "team" && account.team === actor.team)));
+    if (actor.role !== "super-admin" && (!inScope ||
+      (workforceRole !== "calling-agent" && (!access.permissions.includes("employee.assign") || !mayDelegateRole(access, role))))) {
+      return response.status(403).json({ error: { code: "FORBIDDEN", message: "The employee or role is outside your access." } });
+    }
+    try {
+      const credentials = await provisionEmployee({
+        ...account, shift: { name: "General shift", start: "09:00", end: "18:00" },
+      }, workforceRole);
+      audit(request, "employee.create", "employee", credentials.employeeId);
+      response.status(201).json({ data: { ...account, ...credentials, workforceRole, roleName: role.name, active: true, activationRequired: false } });
+    } catch (error) {
+      if (typeof error === "object" && error !== null && "code" in error && error.code === 11000) {
+        return response.status(409).json({ error: { code: "EMPLOYEE_EXISTS", message: "Employee ID or email already exists." } });
+      }
+      throw error;
+    }
+  });
+
+  router.put("/employees/:employeeId", requirePermission("employee.update"), async (request, response) => {
+    const input = employeeInput.omit({ workforceRole: true }).partial().safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the employee details." } });
+    const actor = response.locals.employee;
+    const { scope } = await workforceAccess(actor);
+    if ((scope === "department" || scope === "team") &&
+      ((input.data.department && input.data.department !== actor.department) ||
+        (scope === "team" && input.data.team && input.data.team !== actor.team))) {
+      return response.status(403).json({ error: { code: "FORBIDDEN", message: "The requested change is outside your access." } });
+    }
+    const employee = await Employee.findOneAndUpdate(
+      { ...scopedEmployees(actor, scope), employeeId: String(request.params.employeeId).toUpperCase(), role: { $ne: "super-admin" } },
+      { $set: input.data }, { new: true, runValidators: true },
+    );
+    if (!employee) return response.status(404).json({ error: { code: "EMPLOYEE_NOT_FOUND", message: "Employee not found." } });
+    audit(request, "employee.update", "employee", employee.employeeId);
+    response.json({ data: employee });
+  });
+
+  router.post("/attendance/corrections", requirePermission("attendance.create"), async (request, response) => {
+    const input = z.object({
+      attendanceId: z.string().min(1),
+      checkedInAt: z.iso.datetime().optional(),
+      checkedOutAt: z.iso.datetime().optional(),
+      reason: z.string().trim().min(1).max(1000),
+    }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the correction details." } });
+    const record = await Attendance.findById(input.data.attendanceId);
+    if (!record) return response.status(404).json({ error: { code: "ATTENDANCE_NOT_FOUND", message: "Attendance record not found." } });
+    const correction = await AttendanceCorrection.create({
+      attendance: record._id,
+      employee: record.employee,
+      requestedBy: response.locals.employee._id,
+      requestedCheckedInAt: input.data.checkedInAt ? new Date(input.data.checkedInAt) : undefined,
+      requestedCheckedOutAt: input.data.checkedOutAt ? new Date(input.data.checkedOutAt) : undefined,
+      reason: input.data.reason,
+    });
+    audit(request, "attendance.correction.request", "attendance-correction", String(correction._id));
+    response.status(201).json({ data: correction });
+  });
+
+  router.get("/attendance/corrections", requirePermission("attendance.view"), async (_request, response) => {
+    response.json({ data: await AttendanceCorrection.find().sort({ createdAt: -1 }).limit(200).lean() });
+  });
+
+  router.post("/attendance/corrections/:correctionId/:decision", requirePermission("attendance.approve"), async (request, response) => {
+    const decision = z.enum(["approve", "reject"]).parse(request.params.decision === "approve" ? "approve" : "reject");
+    const input = z.object({ note: z.string().trim().max(1000).optional() }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Invalid decision." } });
+    const correction = await AttendanceCorrection.findOne({ _id: request.params.correctionId, status: "pending" });
+    if (!correction) return response.status(404).json({ error: { code: "CORRECTION_NOT_FOUND", message: "Correction not found or already decided." } });
+    if (decision === "approve") {
+      await Attendance.updateOne({ _id: correction.attendance }, {
+        $set: {
+          ...(correction.requestedCheckedInAt ? { checkedInAt: correction.requestedCheckedInAt } : {}),
+          ...(correction.requestedCheckedOutAt ? { checkedOutAt: correction.requestedCheckedOutAt } : {}),
+        },
+      });
+    }
+    correction.status = decision === "approve" ? "approved" : "rejected";
+    correction.decisionBy = response.locals.employee._id;
+    correction.decidedAt = new Date();
+    correction.decisionNote = input.data.note;
+    await correction.save();
+    audit(request, `attendance.correction.${decision}`, "attendance-correction", String(correction._id));
+    response.json({ data: correction });
+  });
+
+  for (const [path, model, permission] of [
+    ["/departments", Department, "department"], ["/teams", Team, "team"],
+    ["/projects", Project, "project"], ["/campaigns", Campaign, "campaign"],
+  ] as const) {
+    router.get(path, requirePermission(`${permission}.view`), async (request, response) => {
+      const paging = paginatedQuery(request.query as Record<string, unknown>);
+      if (!paging) return response.status(400).json({ error: { code: "INVALID_PAGE", message: "Enter a valid page number." } });
+      const rows = await model.find().sort({ name: 1 }).skip((paging.page - 1) * paging.pageSize).limit(paging.pageSize).lean();
+      response.json({ data: { rows, page: paging.page, pageSize: paging.pageSize } });
+    });
+    router.post(path, requirePermission(`${permission}.create`), async (request, response) => {
+      const input = z.object({ name: z.string().trim().min(1).max(120), description: z.string().trim().max(1000).default(""), active: z.boolean().default(true) }).passthrough().safeParse(request.body);
+      if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the resource details." } });
+      const row = await model.create(input.data);
+      audit(request, `${permission}.create`, permission, String(row._id));
+      response.status(201).json({ data: row });
+    });
+    router.put(`${path}/:id`, requirePermission(`${permission}.update`), async (request, response) => {
+      const input = z.object({ name: z.string().trim().min(1).max(120).optional(), description: z.string().trim().max(1000).optional(), active: z.boolean().optional() }).passthrough().safeParse(request.body);
+      if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the resource details." } });
+      const row = await model.findByIdAndUpdate(request.params.id, { $set: input.data }, { new: true, runValidators: true });
+      if (!row) return response.status(404).json({ error: { code: "RESOURCE_NOT_FOUND", message: "Resource not found." } });
+      audit(request, `${permission}.update`, permission, String(row._id));
+      response.json({ data: row });
+    });
+    router.delete(`${path}/:id`, requirePermission(`${permission}.delete`), async (request, response) => {
+      const row = await model.findByIdAndUpdate(request.params.id, { $set: { active: false } }, { new: true });
+      if (!row) return response.status(404).json({ error: { code: "RESOURCE_NOT_FOUND", message: "Resource not found." } });
+      audit(request, `${permission}.delete`, permission, String(row._id));
+      response.sendStatus(204);
+    });
+  }
+
+  router.get("/shifts", requirePermission("shift.view"), async (_request, response) => {
+    response.json({ data: await Shift.find().sort({ name: 1 }).lean() });
+  });
+  router.post("/shifts", requirePermission("shift.create"), async (request, response) => {
+    const input = z.object({ name: z.string().trim().min(1).max(120), start: z.string().regex(/^[0-2]\d:[0-5]\d$/u), end: z.string().regex(/^[0-2]\d:[0-5]\d$/u), breakPolicy: z.record(z.string(), z.unknown()).optional(), holidayCalendar: z.array(z.string()).optional(), active: z.boolean().default(true) }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the shift details." } });
+    const row = await Shift.create(input.data);
+    audit(request, "shift.create", "shift", String(row._id));
+    response.status(201).json({ data: row });
+  });
+  router.put("/shifts/:shiftId/assignments", requirePermission("shift.assign"), async (request, response) => {
+    const input = z.object({ employeeId: z.string().trim().min(1), effectiveFrom: z.iso.date(), effectiveTo: z.iso.date().optional() }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the assignment." } });
+    const employee = await Employee.findOne({ employeeId: input.data.employeeId.toUpperCase() });
+    if (!employee) return response.status(404).json({ error: { code: "EMPLOYEE_NOT_FOUND", message: "Employee not found." } });
+    const shift = await Shift.findById(request.params.shiftId);
+    if (!shift) return response.status(404).json({ error: { code: "SHIFT_NOT_FOUND", message: "Shift not found." } });
+    const assignment = await ShiftAssignment.create({ employee: employee._id, shift: shift._id, effectiveFrom: input.data.effectiveFrom, effectiveTo: input.data.effectiveTo });
+    response.status(201).json({ data: assignment });
+  });
+  router.get("/holidays", requirePermission("shift.view"), async (_request, response) => {
+    response.json({ data: await Holiday.find({ active: true }).sort({ date: 1 }).lean() });
+  });
+  router.post("/holidays", requirePermission("shift.manage"), async (request, response) => {
+    const input = z.object({ date: z.iso.date(), name: z.string().trim().min(1).max(120), holidayCalendar: z.string().trim().max(120).default("default"), active: z.boolean().default(true) }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the holiday details." } });
+    const row = await Holiday.findOneAndUpdate({ date: input.data.date }, input.data, { upsert: true, new: true, setDefaultsOnInsert: true });
+    response.status(201).json({ data: row });
+  });
+
+  router.get("/leave/policies", requirePermission("leave.view"), async (_request, response) => {
+    response.json({ data: await LeavePolicy.find().sort({ name: 1 }).lean() });
+  });
+  router.post("/leave/policies", requirePermission("leave.manage"), async (request, response) => {
+    const input = z.object({ name: z.string().trim().min(1).max(80), annualAllowance: z.number().min(0), carryForward: z.boolean().default(false), active: z.boolean().default(true) }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the leave policy." } });
+    const row = await LeavePolicy.findOneAndUpdate({ name: input.data.name }, input.data, { upsert: true, new: true, setDefaultsOnInsert: true });
+    response.status(201).json({ data: row });
+  });
+  router.get("/leave/balances/me", async (_request, response) => {
+    response.json({ data: await LeaveBalance.find({ employee: response.locals.employee._id }).lean() });
+  });
+  router.post("/leaves", requirePermission("leave.create"), async (request, response) => {
+    const input = z.object({ leaveType: z.string().trim().min(1).max(80), startDate: z.iso.date(), endDate: z.iso.date(), reason: z.string().trim().min(1).max(2000) }).strict().safeParse(request.body);
+    if (!input.success || input.data.endDate < input.data.startDate) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the leave dates." } });
+    const overlap = await LeaveRequest.exists({ employee: response.locals.employee._id, status: { $in: ["pending", "approved"] }, startDate: { $lte: input.data.endDate }, endDate: { $gte: input.data.startDate } });
+    if (overlap) return response.status(409).json({ error: { code: "LEAVE_OVERLAP", message: "An overlapping leave request already exists." } });
+    const row = await LeaveRequest.create({ ...input.data, employee: response.locals.employee._id, history: [{ action: "created", actor: response.locals.employee._id }] });
+    response.status(201).json({ data: row });
+  });
+  router.get("/leaves/me", async (_request, response) => {
+    response.json({ data: await LeaveRequest.find({ employee: response.locals.employee._id }).sort({ createdAt: -1 }).lean() });
+  });
+  router.get("/leaves", requirePermission("leave.view"), async (_request, response) => {
+    response.json({ data: await LeaveRequest.find().sort({ createdAt: -1 }).limit(200).lean() });
+  });
+  router.post("/leaves/:leaveId/:decision", requirePermission("leave.approve"), async (request, response) => {
+    const input = z.object({ note: z.string().trim().max(1000).optional() }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Invalid decision." } });
+    const decision = z.enum(["approve", "reject", "cancel"]).parse(request.params.decision);
+    const status = decision === "approve" ? "approved" : decision === "reject" ? "rejected" : "cancelled";
+    const row = await LeaveRequest.findOneAndUpdate({ _id: request.params.leaveId, status: "pending" }, {
+      $set: { status },
+      $push: { history: { action: decision, actor: response.locals.employee._id, note: input.data.note } },
+    }, { new: true });
+    if (!row) return response.status(404).json({ error: { code: "LEAVE_NOT_FOUND", message: "Leave request not found or already decided." } });
+    if (status === "approved") {
+      const days = Math.round((Date.parse(row.endDate) - Date.parse(row.startDate)) / 86_400_000) + 1;
+      await LeaveBalance.updateOne({ employee: row.employee, leaveType: row.leaveType, period: row.startDate.slice(0, 4) }, { $inc: { balance: -days } }, { upsert: true });
+    }
+    response.json({ data: row });
+  });
+
+  router.get("/tickets", requirePermission("ticket.view"), async (request, response) => {
+    const mine = request.query.mine === "true";
+    const filter = mine ? { owner: response.locals.employee._id } : {};
+    response.json({ data: await SupportTicket.find(filter).sort({ createdAt: -1 }).limit(200).lean() });
+  });
+  router.post("/tickets", requirePermission("ticket.create"), async (request, response) => {
+    const input = z.object({ title: z.string().trim().min(1).max(200), description: z.string().trim().min(1).max(5000), category: z.string().trim().max(80).default("General"), confidential: z.boolean().default(false) }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the ticket details." } });
+    const row = await SupportTicket.create({ ...input.data, owner: response.locals.employee._id, department: response.locals.employee.department });
+    response.status(201).json({ data: row });
+  });
+  router.post("/tickets/:ticketId/messages", requirePermission("ticket.update"), async (request, response) => {
+    const input = z.object({ body: z.string().trim().min(1).max(5000) }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Enter a message." } });
+    const row = await SupportTicket.findOneAndUpdate({ _id: request.params.ticketId }, { $push: { messages: { author: response.locals.employee._id, body: input.data.body } } }, { new: true });
+    if (!row) return response.status(404).json({ error: { code: "TICKET_NOT_FOUND", message: "Ticket not found." } });
+    response.json({ data: row });
+  });
+  for (const [action, status] of [["resolve", "resolved"], ["reopen", "reopened"], ["close", "closed"]] as const) {
+    router.post(`/tickets/:ticketId/${action}`, requirePermission("ticket.manage"), async (request, response) => {
+      const row = await SupportTicket.findByIdAndUpdate(request.params.ticketId, { $set: { status } }, { new: true });
+      if (!row) return response.status(404).json({ error: { code: "TICKET_NOT_FOUND", message: "Ticket not found." } });
+      response.json({ data: row });
+    });
+  }
+
+  router.get("/notifications", async (_request, response) => {
+    response.json({ data: await Notification.find({ recipient: response.locals.employee._id }).sort({ createdAt: -1 }).limit(100).lean() });
+  });
+  router.post("/notifications/:notificationId/read", async (request, response) => {
+    const row = await Notification.findOneAndUpdate({ _id: request.params.notificationId, recipient: response.locals.employee._id }, { $set: { readAt: new Date() } }, { new: true });
+    if (!row) return response.status(404).json({ error: { code: "NOTIFICATION_NOT_FOUND", message: "Notification not found." } });
+    response.json({ data: row });
+  });
+  router.get("/announcements", async (_request, response) => {
+    response.json({ data: await Announcement.find({ active: true, $or: [{ endsAt: null }, { endsAt: { $gt: new Date() } }] }).sort({ startsAt: -1 }).lean() });
+  });
+  router.post("/announcements", requirePermission("settings.manage"), async (request, response) => {
+    const input = z.object({ title: z.string().trim().min(1).max(200), body: z.string().trim().min(1).max(5000), audience: z.array(z.string()).default(["organization"]), startsAt: z.iso.datetime().optional(), endsAt: z.iso.datetime().optional(), active: z.boolean().default(true) }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the announcement." } });
+    const row = await Announcement.create({ ...input.data, createdBy: response.locals.employee._id });
+    response.status(201).json({ data: row });
+  });
+
+  router.get("/collections", requirePermission("collection.view"), async (_request, response) => {
+    response.json({ data: await CollectionRecord.find().sort({ createdAt: -1 }).limit(200).lean() });
+  });
+  router.post("/collections", requirePermission("collection.create"), async (request, response) => {
+    const input = z.object({ project: z.string().trim().max(120).optional(), campaign: z.string().trim().max(120).optional(), assigneeId: z.string().trim().max(80).optional(), accountReference: z.string().trim().min(1).max(120), amount: z.number().min(0).optional(), status: z.enum(["new", "in-progress", "promised", "paid", "closed"]).default("new"), notes: z.string().trim().max(5000).optional() }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the collection record." } });
+    const assignee = input.data.assigneeId ? await Employee.findOne({ employeeId: input.data.assigneeId.toUpperCase() }) : null;
+    const row = await CollectionRecord.create({ ...input.data, assignee: assignee?._id });
+    response.status(201).json({ data: row });
+  });
+
+  router.get("/live/attendance", requirePermission("attendance.view"), async (_request, response) => {
+    const now = new Date();
+    const rows = await Attendance.find({ checkedOutAt: null }).sort({ checkedInAt: -1 }).limit(500).lean();
+    response.setHeader("Cache-Control", "no-store");
+    response.json({ data: { serverTime: now, count: rows.length, records: rows } });
+  });
+
+  router.get("/reports/summary", requirePermission("report.view"), async (_request, response) => {
+    const [employees, attendance, leaves, tickets] = await Promise.all([
+      Employee.countDocuments({ active: true, role: { $ne: "super-admin" } }),
+      Attendance.countDocuments({ checkedOutAt: null }),
+      LeaveRequest.countDocuments({ status: "pending" }),
+      SupportTicket.countDocuments({ status: { $in: ["open", "in-progress", "reopened"] } }),
+    ]);
+    response.json({ data: { employees, activeAttendance: attendance, pendingLeaves: leaves, openTickets: tickets } });
+  });
+  router.get("/reports/export", requirePermission("report.export"), async (_request, response) => {
+    const rows = await Employee.find({ role: { $ne: "super-admin" } }).sort({ employeeId: 1 }).lean();
+    const csv = ["Employee ID,Name,Email,Department,Team,Status", ...rows.map((row) => [row.employeeId, row.name, row.email, row.department, row.team, row.active ? "Active" : "Inactive"].map((value) => `"${String(value).replace(/"/gu, '""')}"`).join(","))].join("\n");
+    response.setHeader("Content-Type", "text/csv; charset=utf-8");
+    response.setHeader("Content-Disposition", 'attachment; filename="workforce.csv"');
+    response.send(csv);
+  });
+
+  router.get("/audit-logs", requirePermission("audit.view"), async (request, response) => {
+    const paging = paginatedQuery(request.query as Record<string, unknown>);
+    if (!paging) return response.status(400).json({ error: { code: "INVALID_PAGE", message: "Enter a valid page number." } });
+    const rows = await AuditLog.find().sort({ createdAt: -1 }).skip((paging.page - 1) * paging.pageSize).limit(paging.pageSize).lean();
+    response.json({ data: { rows, page: paging.page, pageSize: paging.pageSize } });
+  });
+
+  router.get("/settings", requirePermission("settings.manage"), async (_request, response) => {
+    response.json({ data: await SystemSetting.find().sort({ key: 1 }).lean() });
+  });
+  router.put("/settings/:key", requirePermission("settings.manage"), async (request, response) => {
+    const input = z.object({ value: z.unknown() }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "A setting value is required." } });
+    const row = await SystemSetting.findOneAndUpdate({ key: z.string().trim().min(1).max(100).parse(request.params.key) }, { $set: { value: input.data.value, updatedBy: response.locals.employee._id } }, { upsert: true, new: true, setDefaultsOnInsert: true });
+    audit(request, "settings.update", "setting", row.key);
+    response.json({ data: row });
+  });
+}

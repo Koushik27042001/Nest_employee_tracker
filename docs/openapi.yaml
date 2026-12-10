@@ -1,0 +1,389 @@
+openapi: 3.1.0
+info:
+  title: NEST Workforce API
+  version: 0.1.0
+paths:
+  /health/live:
+    get:
+      operationId: getLiveness
+      responses:
+        '200':
+          description: API process is serving requests
+  /health/ready:
+    get:
+      operationId: getReadiness
+      responses:
+        '200':
+          description: MongoDB responds and required indexes have initialized
+        '503':
+          description: A required dependency is unavailable
+  /api/v1/auth/csrf-token:
+    get:
+      operationId: getCsrfToken
+      responses:
+        '200':
+          description: CSRF token
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      parameters:
+        - $ref: '#/components/parameters/csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [identifier, password]
+              properties:
+                identifier:
+                  type: string
+                password:
+                  type: string
+                  format: password
+      responses:
+        '200':
+          description: Employee profile and rotated CSRF token
+        '401':
+          description: Invalid or inactive employee credentials
+        '403':
+          description: Origin or CSRF validation failed
+        '429':
+          $ref: '#/components/responses/rateLimited'
+  /api/v1/auth/me:
+    get:
+      operationId: getMyProfile
+      security:
+        - jwtCookie: []
+      responses:
+        '200':
+          description: Employee profile
+        '401':
+          description: Sign-in required
+  /api/v1/admin/status:
+    get:
+      operationId: getSuperAdminStatus
+      security:
+        - jwtCookie: []
+      responses:
+        '200':
+          description: Verified Super Admin identity
+        '401':
+          description: Sign-in required or administrator identity settings have changed
+        '403':
+          description: Super Admin role required
+  /api/v1/profile/contact:
+    patch:
+      operationId: updateMyContactDetails
+      security:
+        - jwtCookie: []
+      parameters:
+        - $ref: '#/components/parameters/csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [personalEmail, mobile, emergencyContact]
+              properties:
+                personalEmail:
+                  type: [string, 'null']
+                  format: email
+                mobile:
+                  type: [string, 'null']
+                emergencyContact:
+                  type: [object, 'null']
+                  additionalProperties: false
+                  required: [name, phone]
+                  properties:
+                    name:
+                      type: string
+                    phone:
+                      type: string
+      responses:
+        '200':
+          description: Updated employee profile
+        '400':
+          description: Invalid contact details
+        '401':
+          description: Sign-in required
+        '403':
+          description: Origin or CSRF validation failed
+  /api/v1/profile/photo:
+    get:
+      operationId: getMyProfilePhoto
+      security:
+        - jwtCookie: []
+      responses:
+        '200':
+          description: Private WebP profile photo
+          content:
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Sign-in required
+        '404':
+          description: No profile photo
+    put:
+      operationId: setMyProfilePhoto
+      security:
+        - jwtCookie: []
+      parameters:
+        - $ref: '#/components/parameters/csrf'
+      requestBody:
+        required: true
+        description: JPEG, PNG, or WebP file up to 2 MB
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/png:
+            schema:
+              type: string
+              format: binary
+          image/webp:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Updated employee profile
+        '400':
+          description: Photo could not be decoded or exceeds the pixel limit
+        '401':
+          description: Sign-in required
+        '403':
+          description: Origin or CSRF validation failed
+        '413':
+          description: File exceeds the upload size limit
+        '415':
+          description: Unsupported image format
+        '429':
+          $ref: '#/components/responses/rateLimited'
+    delete:
+      operationId: deleteMyProfilePhoto
+      security:
+        - jwtCookie: []
+      parameters:
+        - $ref: '#/components/parameters/csrf'
+      responses:
+        '200':
+          description: Updated employee profile
+        '401':
+          description: Sign-in required
+        '403':
+          description: Origin or CSRF validation failed
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      security:
+        - jwtCookie: []
+      parameters:
+        - $ref: '#/components/parameters/csrf'
+      responses:
+        '204':
+          description: Session ended
+        '401':
+          description: Sign-in required
+        '403':
+          description: Origin or CSRF validation failed
+  /api/v1/auth/logout-all:
+    post:
+      operationId: logoutAll
+      security:
+        - jwtCookie: []
+      parameters:
+        - $ref: '#/components/parameters/csrf'
+      responses:
+        '204':
+          description: All employee sessions revoked
+        '401':
+          description: Sign-in required
+        '403':
+          description: Origin or CSRF validation failed
+  /api/v1/auth/change-password:
+    post:
+      operationId: changePassword
+      security:
+        - jwtCookie: []
+      parameters:
+        - $ref: '#/components/parameters/csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword:
+                  type: string
+                  format: password
+                newPassword:
+                  type: string
+                  format: password
+      responses:
+        '204':
+          description: Password changed and sessions revoked
+        '401':
+          description: Sign-in required
+        '403':
+          description: Origin or CSRF validation failed
+  /api/v1/attendance/current:
+    get:
+      operationId: getCurrentAttendance
+      security:
+        - jwtCookie: []
+      responses:
+        '200':
+          description: Current shift record and server time
+        '401':
+          description: Sign-in required
+  /api/v1/attendance/overview:
+    get:
+      operationId: getAttendanceOverview
+      security:
+        - jwtCookie: []
+      responses:
+        '200':
+          description: Current attendance and recent history
+        '401':
+          description: Sign-in required
+  /api/v1/attendance/me:
+    get:
+      operationId: listMyAttendance
+      security:
+        - jwtCookie: []
+      responses:
+        '200':
+          description: Recent attendance records and durations
+        '401':
+          description: Sign-in required
+  /api/v1/attendance/check-in:
+    post:
+      operationId: checkIn
+      security:
+        - jwtCookie: []
+      parameters:
+        - $ref: '#/components/parameters/csrf'
+      responses:
+        '201':
+          description: Attendance started
+        '401':
+          description: Sign-in required
+        '403':
+          description: Origin or CSRF validation failed
+        '409':
+          description: Attendance state does not allow the requested transition
+  /api/v1/attendance/check-out:
+    post:
+      operationId: checkOut
+      security:
+        - jwtCookie: []
+      parameters:
+        - $ref: '#/components/parameters/csrf'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                closeBreak:
+                  type: boolean
+      responses:
+        '200':
+          description: Attendance ended
+        '401':
+          description: Sign-in required
+        '403':
+          description: Origin or CSRF validation failed
+        '409':
+          description: Attendance state does not allow the requested transition
+  /api/v1/breaks/start:
+    post:
+      operationId: startBreak
+      security:
+        - jwtCookie: []
+      parameters:
+        - $ref: '#/components/parameters/csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [category]
+              properties:
+                category:
+                  type: string
+      responses:
+        '201':
+          description: Break started
+        '401':
+          description: Sign-in required
+        '403':
+          description: Origin or CSRF validation failed
+        '409':
+          description: Attendance state does not allow the requested transition
+  /api/v1/breaks/end:
+    post:
+      operationId: endBreak
+      security:
+        - jwtCookie: []
+      parameters:
+        - $ref: '#/components/parameters/csrf'
+      responses:
+        '200':
+          description: Break ended
+        '401':
+          description: Sign-in required
+        '403':
+          description: Origin or CSRF validation failed
+        '409':
+          description: Attendance state does not allow the requested transition
+  /api/v1/breaks/me:
+    get:
+      operationId: listMyBreaks
+      security:
+        - jwtCookie: []
+      responses:
+        '200':
+          description: Recent attendance records with break history
+        '401':
+          description: Sign-in required
+components:
+  responses:
+    rateLimited:
+      description: A shared API rate limit was exceeded
+      headers:
+        Retry-After:
+          description: Seconds until the applicable quota resets
+          schema:
+            type: integer
+            minimum: 0
+        RateLimit:
+          description: Quota status for the applicable rate-limit policies
+          schema:
+            type: string
+  securitySchemes:
+    jwtCookie:
+      type: apiKey
+      in: cookie
+      name: nest.auth
+  parameters:
+    csrf:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema:
+        type: string

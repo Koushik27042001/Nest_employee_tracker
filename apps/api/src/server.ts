@@ -1,0 +1,116 @@
+import mongoose from "mongoose";
+import pino from "pino";
+import { z } from "zod";
+import { createApp } from "./app.ts";
+import { RateLimitCounter } from "./rate-limit.ts";
+import { WorkforceRole } from "./workforce/management.ts";
+import {
+  AccountActivationToken, Announcement, Attendance, AttendanceCorrection, AuditLog, Campaign,
+  CollectionRecord, Department, Employee, Holiday, JwtRevocation, LeaveBalance, LeavePolicy,
+  LeaveRequest, Notification, PasswordResetToken, Project, Shift, ShiftAssignment,
+  SupportTicket, SystemSetting, Team,
+} from "./workforce/models.ts";
+import { workforceRoutes } from "./workforce/routes.ts";
+import { readSuperAdmin } from "./workforce/super-admin.ts";
+
+const logger = pino();
+const environment = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  WEB_ORIGIN: z.url().refine((value) => /^https?:/u.test(value) && new URL(value).origin === value),
+  MONGODB_URI: z.string().regex(/^mongodb(?:\+srv)?:\/\//u),
+  CLOUDINARY_URL: z.union([
+    z.literal(""),
+    z.url({ protocol: /^cloudinary$/ }).refine((value) => {
+      const { hostname, username, password } = new URL(value);
+      return Boolean(hostname && username && password);
+    }),
+  ]).optional(),
+  JWT_SECRET: z.string().min(32),
+  MONGODB_MAX_POOL_SIZE: z.coerce.number().int().min(5).max(100).default(20),
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
+}).refine((env) => env.NODE_ENV !== "production" || env.WEB_ORIGIN.startsWith("https://"), {
+  path: ["WEB_ORIGIN"],
+  message: "Production requires an HTTPS web origin",
+}).safeParse(process.env);
+if (!environment.success) {
+  logger.error({ fields: environment.error.issues.map((issue) => issue.path.join(".")) }, "Invalid service configuration");
+  process.exit(1);
+}
+const config = environment.data;
+let superAdmin;
+try {
+  superAdmin = readSuperAdmin(process.env);
+} catch {
+  logger.error("Invalid Super Admin configuration. Check SUPER_ADMIN_ENABLED, SUPER_ADMIN_ID and SUPER_ADMIN_EMAIL.");
+  process.exit(1);
+}
+let indexesReady = false;
+let draining = false;
+const workforce = workforceRoutes({
+  secret: config.JWT_SECRET,
+  superAdmin,
+  revocations: {
+    async has(id) {
+      return Boolean(await JwtRevocation.exists({ _id: id, expiresAt: { $gt: new Date() } }));
+    },
+    async add(id, seconds) {
+      await JwtRevocation.updateOne(
+        { _id: id },
+        { $max: { expiresAt: new Date(Date.now() + seconds * 1000) } },
+        { upsert: true },
+      );
+    },
+  },
+  secure: config.NODE_ENV === "production",
+  origin: config.WEB_ORIGIN,
+});
+const app = createApp(config.WEB_ORIGIN, {
+  trustProxy: config.TRUST_PROXY_HOPS,
+  workforce,
+  workforceReady: () => !draining && indexesReady && mongoose.connection.readyState === 1,
+  mongo: async () => {
+    if (draining || !indexesReady || mongoose.connection.readyState !== 1 || !mongoose.connection.db) {
+      throw new Error("MongoDB unavailable");
+    }
+    await mongoose.connection.db.command({ ping: 1 }, { timeoutMS: 2000 });
+  },
+});
+
+const server = app.listen(config.PORT, "0.0.0.0", () => logger.info({ port: config.PORT }, "API listening"));
+function shutdown() {
+  if (draining) return;
+  draining = true;
+  const deadline = setTimeout(() => process.exit(1), 25_000);
+  deadline.unref();
+  server.close(() => {
+    void mongoose.disconnect().then(() => process.exit(0), () => process.exit(1));
+  });
+}
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);
+
+try {
+  await mongoose.connect(config.MONGODB_URI, {
+    maxPoolSize: config.MONGODB_MAX_POOL_SIZE,
+    minPoolSize: 0,
+    waitQueueTimeoutMS: 4000,
+    maxIdleTimeMS: 60_000,
+    serverSelectionTimeoutMS: 5000,
+    autoIndex: false,
+  });
+  await Promise.all([
+    Employee.createIndexes(), Attendance.createIndexes(), JwtRevocation.createIndexes(), RateLimitCounter.createIndexes(),
+    WorkforceRole.createIndexes(),
+    AccountActivationToken.createIndexes(), PasswordResetToken.createIndexes(), AuditLog.createIndexes(),
+    AttendanceCorrection.createIndexes(), Department.createIndexes(), Team.createIndexes(),
+    Project.createIndexes(), Campaign.createIndexes(), Shift.createIndexes(), ShiftAssignment.createIndexes(),
+    Holiday.createIndexes(), LeaveBalance.createIndexes(), LeavePolicy.createIndexes(), LeaveRequest.createIndexes(),
+    SupportTicket.createIndexes(), Notification.createIndexes(), Announcement.createIndexes(),
+    CollectionRecord.createIndexes(), SystemSetting.createIndexes(),
+  ]);
+  indexesReady = true;
+} catch {
+  logger.error("Unable to connect to MongoDB or initialize indexes");
+  process.exit(1);
+}
