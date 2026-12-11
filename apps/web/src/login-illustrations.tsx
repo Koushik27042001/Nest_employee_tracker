@@ -34,12 +34,14 @@ export function LoginIllustrations() {
   }, [canAnimate, loaded.length, paused, slide.active]);
 
   return <section className="login-illustrations" aria-label="Workplace illustrations" data-paused={!canAnimate || paused}>
-    {slides.map(([file], index) => <picture key={file}
-      className={index === slide.active ? "login-slide is-active" : index === slide.previous ? "login-slide is-previous" : "login-slide"}>
-      <source media="(min-width: 48rem)" srcSet={`${import.meta.env.BASE_URL}login/${file}.webp`} />
-      <img alt="" width={1536} height={864} fetchPriority={index === 0 ? "high" : "low"}
-        onLoad={() => setLoaded((current) => current.includes(index) ? current : [...current, index])} />
-    </picture>)}
+    <div className="login-slide-frame">
+      {slides.map(([file], index) => <picture key={file}
+        className={index === slide.active ? "login-slide is-active" : index === slide.previous ? "login-slide is-previous" : "login-slide"}>
+        <source media="(min-width: 48rem)" srcSet={`${import.meta.env.BASE_URL}login/${file}.webp`} />
+        <img alt="" width={1536} height={864} fetchPriority={index === 0 ? "high" : "low"}
+          onLoad={() => setLoaded((current) => current.includes(index) ? current : [...current, index])} />
+      </picture>)}
+    </div>
     <div className="login-slide-controls" role="group" aria-label="Illustration controls">
       {slides.map(([file, label], index) => <button type="button" className="login-slide-dot" key={file}
         disabled={!loaded.includes(index)} aria-label={label} aria-pressed={index === slide.active}
@@ -49,6 +51,7 @@ export function LoginIllustrations() {
         <svg viewBox="0 0 24 24" aria-hidden="true">
           {paused ? <path d="m9 5 11 7-11 7z" /> : <path d="M9 5v14m6-14v14" />}
         </svg>
+        {paused ? "Resume" : "Pause"}
       </button>
     </div>
   </section>;
