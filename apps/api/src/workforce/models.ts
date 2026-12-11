@@ -25,6 +25,9 @@ const employeeSchema = new Schema({
     phone: String,
   },
   profilePhoto: { type: Buffer, select: false },
+  profilePhotoCloud: {
+    type: new Schema({ assetId: { type: String, required: true }, publicId: { type: String, required: true } }, { _id: false }), select: false,
+  },
   profilePhotoUpdatedAt: Date,
   mfaEnabled: { type: Boolean, default: false },
   mfaSecret: { type: String, select: false },
@@ -142,7 +145,15 @@ const leaveBalanceSchema = new Schema({
 }, { timestamps: true });
 leaveBalanceSchema.index({ employee: 1, leaveType: 1, period: 1 }, { unique: true });
 export const LeaveBalance = model("LeaveBalance", leaveBalanceSchema);
+const attachmentFields = {
+  attachment: { type: new Schema({ name: { type: String, required: true }, size: { type: Number, required: true } }, { _id: false }) },
+  attachmentCloud: {
+    type: new Schema({ assetId: { type: String, required: true }, publicId: { type: String, required: true } }, { _id: false }), select: false,
+  },
+};
+
 export const LeaveRequest = model("LeaveRequest", new Schema({
+  ...attachmentFields,
   employee: { type: Schema.Types.ObjectId, required: true, ref: "Employee", index: true },
   leaveType: { type: String, required: true },
   startDate: { type: String, required: true },
@@ -164,6 +175,7 @@ export const LeavePolicy = model("LeavePolicy", new Schema({
 }, { timestamps: true }));
 
 export const SupportTicket = model("SupportTicket", new Schema({
+  ...attachmentFields,
   title: { type: String, required: true },
   description: { type: String, required: true },
   category: { type: String, default: "General" },

@@ -33,14 +33,15 @@ export function apiUrl(path: string) {
 
 export async function api<T>(path: string, body?: object, token?: string, method = body === undefined ? "GET" : "POST"): Promise<T> {
   const binary = body instanceof Blob;
+  const multipart = body instanceof FormData;
   const headers = new Headers();
   if (token) headers.set("X-CSRF-Token", token);
-  if (body !== undefined) headers.set("Content-Type", binary ? body.type : "application/json");
+  if (body !== undefined && !multipart) headers.set("Content-Type", binary ? body.type : "application/json");
   const response = await fetch(apiUrl(path), {
     credentials: "include",
     method,
     headers,
-    body: body === undefined || binary ? body : JSON.stringify(body),
+    body: body === undefined || binary || multipart ? body : JSON.stringify(body),
   });
   if (response.status === 204) return undefined as T;
   let result;

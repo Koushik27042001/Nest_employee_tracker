@@ -1,0 +1,171 @@
+.login {
+  --login-orange: #f97316;
+  --login-orange-dark: #ea580c;
+  --login-orange-light: #fff3e8;
+  --login-text: #202124;
+  --login-muted: #6b7280;
+  --login-border: #d1d5db;
+  display: grid;
+  grid-template-columns: minmax(0, 52fr) minmax(0, 48fr);
+  min-height: 100dvh;
+  isolation: isolate;
+  overflow: clip;
+  background: #fff;
+  color: var(--login-text);
+}
+
+.login-illustrations {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #513324;
+}
+.login-illustrations::after {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  inset: auto 0 0;
+  height: 8rem;
+  background: linear-gradient(transparent, #1c120e94);
+}
+.login-slide {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transform: scale(1);
+}
+.login-slide img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.login-slide.is-previous { z-index: 1; opacity: 1; transform: scale(1.04); }
+.login-slide.is-active {
+  z-index: 2;
+  opacity: 1;
+  transform: scale(1.04);
+  transition: opacity 1.2s ease-in-out, transform 5s ease-out;
+}
+.login-illustrations[data-paused="true"] .login-slide { transform: none; transition: none; }
+.login-slide-controls {
+  position: absolute;
+  z-index: 4;
+  bottom: clamp(1.25rem, 4vh, 2.5rem);
+  left: 46%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: .2rem;
+  padding: .25rem .45rem;
+  border: 1px solid #ffffff38;
+  border-radius: 2rem;
+  background: #241712a8;
+}
+.login-slide-dot, .login-slide-pause {
+  display: grid;
+  place-items: center;
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+}
+.login-slide-dot::before { content: ""; width: .45rem; height: .45rem; border-radius: 1rem; background: #ffffffab; }
+.login-slide-dot[aria-pressed="true"]::before { width: .95rem; background: #ff9c56; }
+.login-slide-pause svg { width: .95rem; height: .95rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.login-panel {
+  --login-curve: clamp(2rem, 5vw, 6rem);
+  position: relative;
+  display: grid;
+  min-width: 0;
+  place-items: center;
+  isolation: isolate;
+  padding: clamp(3rem, 9vh, 6rem) clamp(2rem, 6vw, 6rem);
+  background: #fff;
+}
+.login-panel::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -10% auto -10% calc(-1 * var(--login-curve));
+  width: calc(2 * var(--login-curve));
+  border-radius: 50%;
+  background: #fff;
+}
+.login-waves {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 15rem 9.5rem at 104% -5%, var(--login-orange-dark) 58%, transparent 59%),
+    radial-gradient(ellipse 19rem 11rem at 106% -5%, var(--login-orange) 60%, transparent 61%),
+    radial-gradient(ellipse 22rem 13rem at 108% -6%, var(--login-orange-light) 64%, transparent 65%),
+    radial-gradient(ellipse 22rem 8rem at -9% 108%, var(--login-orange-dark) 65%, transparent 66%),
+    radial-gradient(ellipse 30rem 9.5rem at -2% 109%, var(--login-orange) 66%, transparent 67%),
+    radial-gradient(ellipse 40rem 10rem at 22% 110%, var(--login-orange-light) 70%, transparent 71%);
+}
+.login-content { display: grid; gap: 1.6rem; width: min(100%, 27rem); }
+.login-content .brand { width: min(100%, 13rem); }
+.login-content header { display: grid; gap: .65rem; }
+.login-content h1 { font-size: clamp(2rem, 3.1vw, 3.05rem); letter-spacing: -.048em; }
+.login-content header p { color: var(--login-muted); line-height: 1.6; }
+.login-content form { display: grid; gap: .5rem; }
+.login-content label:not(:first-child) { margin-top: .6rem; }
+.login-input {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  min-height: 3.25rem;
+  padding-inline: .9rem;
+  border: 1px solid var(--login-border);
+  border-radius: .7rem;
+  background: #fff;
+  color: var(--login-muted);
+  box-shadow: 0 1px 2px #2021240c;
+}
+.login-input:focus-within { border-color: var(--login-orange-dark); box-shadow: 0 0 0 3px #f9731624; }
+.login-input input { flex: 1; width: 100%; padding: .7rem 0; border: 0; background: transparent; color: var(--login-text); outline: none; }
+.login-input input::placeholder { color: var(--login-muted); }
+.login-input svg { flex: 0 0 1.2rem; width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.login-password-toggle, .login-forgot { border: 0; background: transparent; }
+.login-password-toggle { display: grid; place-items: center; margin-inline-end: -.45rem; padding: .55rem; color: inherit; border-radius: .35rem; }
+.login-forgot { justify-self: end; padding: .45rem 0; color: #a83e09; font-size: .85rem; font-weight: 700; }
+.login-forgot:hover { text-decoration: underline; }
+.login button:focus-visible { outline-color: var(--login-orange-dark); }
+.login-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .6rem;
+  min-height: 3.25rem;
+  margin-top: .3rem;
+  border: 0;
+  border-radius: .7rem;
+  background: var(--login-orange);
+  color: #21140d;
+  font-weight: 750;
+  box-shadow: 0 .55rem 1.1rem #ea580c22;
+  transition: background-color .18s ease, box-shadow .18s ease;
+}
+.login-submit:hover:not(:disabled) { background: #fb8a3b; box-shadow: 0 .65rem 1.15rem #ea580c38; }
+.login-spinner { width: 1rem; height: 1rem; border: 2px solid #21140d4a; border-top-color: currentColor; border-radius: 50%; animation: login-spin .75s linear infinite; }
+@keyframes login-spin { to { transform: rotate(1turn); } }
+.login-content .error, .login-notice { margin: 0; font-size: .875rem; }
+.login-notice { padding: .65rem .8rem; border-radius: .5rem; background: var(--login-orange-light); }
+
+@media (min-width: 48rem) and (max-width: 64rem) {
+  .login { grid-template-columns: minmax(0, 43fr) minmax(0, 57fr); }
+}
+@media (max-width: 47.999rem) {
+  .login { grid-template-columns: minmax(0, 1fr); }
+  .login-illustrations, .login-panel::before { display: none; }
+  .login-panel { padding: clamp(2rem, 8vh, 4.5rem) clamp(1rem, 7vw, 2.5rem); }
+  .login-waves { opacity: .55; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-slide, .login-submit { transition: none; }
+  .login-spinner { animation: none; }
+  .login-slide-pause { display: none; }
+}

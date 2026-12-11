@@ -10,6 +10,7 @@ import { AccountActivationToken, Attendance, Employee, PasswordResetToken } from
 import { mountManagementRoutes, workforceAccess } from "./management.ts";
 import { mountExtendedRoutes } from "./modules.ts";
 import { employeeProfile, mountProfileRoutes } from "./profile.ts";
+import type { Cloudinary } from "../cloudinary.ts";
 import { matchesSuperAdmin } from "./super-admin.ts";
 import type { SuperAdminIdentity } from "./super-admin.ts";
 import { attendanceTotals, businessDate } from "./time.ts";
@@ -48,6 +49,7 @@ export function workforceRoutes(options: {
   secure: boolean;
   origin: string;
   partitionedCookies?: boolean;
+  cloudinary?: Cloudinary;
   superAdmin?: SuperAdminIdentity;
 }) {
   const router = Router();
@@ -206,7 +208,7 @@ export function workforceRoutes(options: {
     response.json({ data: { employeeId: employee.employeeId, role: employee.role, mfaRequired: false } });
   });
   mountManagementRoutes(router);
-  mountProfileRoutes(router);
+  mountProfileRoutes(router, options.cloudinary);
   const passwordLimit = sharedRateLimit("password-change", 8, 15 * 60_000, "Too many password change attempts. Try again later.", {
     keyGenerator: employeeRateLimitKey,
   });
@@ -235,7 +237,7 @@ export function workforceRoutes(options: {
     await Employee.updateOne({ _id: claims.sub, authVersion: claims.version }, { $inc: { authVersion: 1 } });
     response.clearCookie(jwtCookie, cookie).clearCookie(csrfCookie, cookie).sendStatus(204);
   });
-  mountExtendedRoutes(router);
+  mountExtendedRoutes(router, options.cloudinary);
   router.use(["/attendance", "/breaks"], async (_request, response, next) => {
     const access = await workforceAccess(response.locals.employee);
     if (access.scope === "self") return next();

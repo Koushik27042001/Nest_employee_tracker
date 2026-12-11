@@ -5,6 +5,7 @@ import { z } from "zod";
 import { employeeRateLimitKey, sharedRateLimit } from "../rate-limit.ts";
 import { Employee } from "./models.ts";
 import type { AuthClaims } from "./jwt.ts";
+import type { Cloudinary, CloudinaryAsset } from "../cloudinary.ts";
 
 const phone = z.string().trim().max(24).refine((value) => {
   if (!/^\+?[\d ().-]+$/u.test(value)) return false;
@@ -48,7 +49,17 @@ function imageFormat(body: Buffer) {
   return undefined;
 }
 
-export function mountProfileRoutes(router: Router) {
+export function mountProfileRoutes(router: Router, cloudinary?: Cloudinary) {
+  async function removeCloudPhoto(asset?: { publicId?: string } | null) {
+    if (!cloudinary || !asset?.publicId) return;
+    const publicId = asset.publicId;
+    try {
+      await cloudinary.remove(publicId, "image");
+    } catch {
+      console.warn("Could not remove Cloudinary profile photo", publicId);
+    }
+  }
+
   router.patch("/profile/contact", async (request, response) => {
     const input = contactInput.safeParse(request.body);
     if (!input.success) {
@@ -66,11 +77,22 @@ export function mountProfileRoutes(router: Router) {
   });
 
   router.get("/profile/photo", async (_request, response) => {
-    const employee = await Employee.findOne(employeeFilter(response.locals.claims)).select("profilePhoto");
-    if (!employee?.profilePhoto) {
+    const employee = await Employee.findOne(employeeFilter(response.locals.claims)).select("+profilePhoto +profilePhotoCloud");
+    const assetId = employee?.profilePhotoCloud?.assetId;
+    if (!assetId && !employee?.profilePhoto) {
       return response.status(404).json({ error: { code: "PHOTO_NOT_FOUND", message: "No profile photo is available." } });
     }
-    response.type("image/webp").send(employee.profilePhoto);
+    let photo = employee?.profilePhoto;
+    if (assetId) {
+      try {
+        if (!cloudinary) throw new Error("Cloudinary is unavailable");
+        photo = await cloudinary.download(assetId);
+      } catch {
+        return response.status(503).json({ error: { code: "PHOTO_STORAGE_UNAVAILABLE", message: "Photo storage is unavailable." } });
+      }
+    }
+    response.setHeader("Cache-Control", "private, no-store");
+    response.type("image/webp").send(photo);
   });
 
   const photoLimit = sharedRateLimit("photo-upload", 12, 15 * 60_000, "Too many photo uploads. Try again later.", {
@@ -88,22 +110,39 @@ export function mountProfileRoutes(router: Router) {
     } catch {
       return response.status(400).json({ error: { code: "INVALID_PHOTO", message: "Choose a readable image under 16 megapixels." } });
     }
+    let asset: CloudinaryAsset | undefined;
+    if (cloudinary) {
+      try {
+        asset = await cloudinary.upload(photo, "image/webp", "image");
+      } catch {
+        return response.status(503).json({ error: { code: "PHOTO_STORAGE_UNAVAILABLE", message: "Photo storage is unavailable. Try again later." } });
+      }
+    }
+    const updatedAt = new Date();
     const employee = await Employee.findOneAndUpdate(
       employeeFilter(response.locals.claims),
-      { $set: { profilePhoto: photo, profilePhotoUpdatedAt: new Date() } },
-      { returnDocument: "after" },
-    );
-    if (!employee) return response.status(401).json({ error: { code: "UNAUTHENTICATED", message: "Sign in to continue." } });
+      asset ? { $set: { profilePhotoCloud: asset, profilePhotoUpdatedAt: updatedAt }, $unset: { profilePhoto: "" } }
+        : { $set: { profilePhoto: photo, profilePhotoUpdatedAt: updatedAt }, $unset: { profilePhotoCloud: "" } },
+      { returnDocument: "before" },
+    ).select("+profilePhotoCloud");
+    if (!employee) {
+      await removeCloudPhoto(asset);
+      return response.status(401).json({ error: { code: "UNAUTHENTICATED", message: "Sign in to continue." } });
+    }
+    await removeCloudPhoto(employee.profilePhotoCloud);
+    employee.profilePhotoUpdatedAt = updatedAt;
     response.json({ data: employeeProfile(employee) });
   });
 
   router.delete("/profile/photo", async (_request, response) => {
     const employee = await Employee.findOneAndUpdate(
       employeeFilter(response.locals.claims),
-      { $unset: { profilePhoto: "", profilePhotoUpdatedAt: "" } },
-      { returnDocument: "after" },
-    );
+      { $unset: { profilePhoto: "", profilePhotoCloud: "", profilePhotoUpdatedAt: "" } },
+      { returnDocument: "before" },
+    ).select("+profilePhotoCloud");
     if (!employee) return response.status(401).json({ error: { code: "UNAUTHENTICATED", message: "Sign in to continue." } });
+    await removeCloudPhoto(employee.profilePhotoCloud);
+    employee.profilePhotoUpdatedAt = undefined;
     response.json({ data: employeeProfile(employee) });
   });
 }

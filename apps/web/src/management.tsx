@@ -3,8 +3,10 @@ import type { FormEvent } from "react";
 import { api, ApiError, message } from "./api";
 import type { Employee } from "./api";
 import { EmployeeProfile } from "./employee-profile";
+import { Requests, can } from "./requests";
+import type { RequestPage } from "./requests";
 
-type Page = "Workforce" | "Roles" | "My profile";
+type Page = "Workforce" | "Roles" | "My profile" | RequestPage;
 type PermissionGroup = { module: string; actions: string[] };
 type Role = {
   key: string; name: string; description: string; category: string; scope: string;
@@ -141,6 +143,8 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
   const pages: Page[] = [
     ...(canViewWorkforce ? ["Workforce" as const] : []),
     ...(canManageRoles ? ["Roles" as const] : []),
+    ...(can(employee, "leave.create") || can(employee, "leave.view") ? ["Leave requests" as const] : []),
+    ...(can(employee, "ticket.create") || can(employee, "ticket.view") ? ["Support tickets" as const] : []),
     "My profile",
   ];
   const [page, setPage] = useState<Page>(pages[0]);
@@ -390,6 +394,7 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
             </section>}
           </div>}
         </>}
+        {(page === "Leave requests" || page === "Support tickets") && <Requests key={page} page={page} employee={employee} />}
         {page === "My profile" && <EmployeeProfile employee={employee} accountBusy={busy} onUpdate={onProfileUpdate}
           onUnauthenticated={onLogout}
           onSignOutAll={() => void submit("/auth/logout-all", {}, "POST", "", undefined, onLogout)}

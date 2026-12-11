@@ -1,7 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import bcrypt from "bcrypt";
+import { isObjectIdOrHexString } from "mongoose";
 import type { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
+import type { Cloudinary } from "../cloudinary.ts";
+import { attachmentBody, readSubmission, saveSubmission, sendAttachment, uploadAttachment } from "./attachments.ts";
 import { assignableRole, mayDelegateRole, provisionEmployee, scopedEmployees, workforceAccess } from "./management.ts";
 import {
   AccountActivationToken, Announcement, AuditLog, AttendanceCorrection, Campaign,
@@ -39,7 +42,25 @@ function paginatedQuery(query: Record<string, unknown>, pageSize = 50) {
   return { page: page.data, pageSize };
 }
 
-export function mountExtendedRoutes(router: Router) {
+async function visibleOwners(actor: InstanceType<typeof Employee>, permission: string) {
+  const access = await workforceAccess(actor);
+  if (actor.role === "super-admin" || (access.permissions.includes(permission) && access.scope === "organization")) return {};
+  if (!access.permissions.includes(permission) || access.scope === "self") return { $in: [actor._id] };
+  const employees = await Employee.find(scopedEmployees(actor, access.scope)).select("_id").lean();
+  return { $in: [actor._id, ...employees.map(({ _id }) => _id)] };
+}
+
+async function ticketVisibility(actor: InstanceType<typeof Employee>, permission: string, mine = false) {
+  if (mine) return { owner: actor._id };
+  if (actor.role === "super-admin") return {};
+  const owners = await visibleOwners(actor, permission);
+  return { $or: [
+    { owner: actor._id }, { assignee: actor._id },
+    { ...(owners.$in ? { owner: owners } : {}), confidential: { $ne: true } },
+  ] };
+}
+
+export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary) {
   router.post("/auth/forgot-password", async (request, response) => {
     const input = z.object({ identifier: z.string().trim().min(1).max(254) }).strict().safeParse(request.body);
     if (input.success) {
@@ -305,26 +326,49 @@ export function mountExtendedRoutes(router: Router) {
   router.get("/leave/balances/me", async (_request, response) => {
     response.json({ data: await LeaveBalance.find({ employee: response.locals.employee._id }).lean() });
   });
-  router.post("/leaves", requirePermission("leave.create"), async (request, response) => {
-    const input = z.object({ leaveType: z.string().trim().min(1).max(80), startDate: z.iso.date(), endDate: z.iso.date(), reason: z.string().trim().min(1).max(2000) }).strict().safeParse(request.body);
+  router.post("/leaves", requirePermission("leave.create"), attachmentBody, async (request, response) => {
+    const submission = await readSubmission(request, response);
+    if (!submission) return;
+    const input = z.object({ leaveType: z.string().trim().min(1).max(80), startDate: z.iso.date(), endDate: z.iso.date(), reason: z.string().trim().min(1).max(2000) }).strict().safeParse(submission.details);
     if (!input.success || input.data.endDate < input.data.startDate) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the leave dates." } });
     const overlap = await LeaveRequest.exists({ employee: response.locals.employee._id, status: { $in: ["pending", "approved"] }, startDate: { $lte: input.data.endDate }, endDate: { $gte: input.data.startDate } });
     if (overlap) return response.status(409).json({ error: { code: "LEAVE_OVERLAP", message: "An overlapping leave request already exists." } });
-    const row = await LeaveRequest.create({ ...input.data, employee: response.locals.employee._id, history: [{ action: "created", actor: response.locals.employee._id }] });
+    const attachment = await uploadAttachment(submission.file, cloudinary, response);
+    if (!attachment) return;
+    const row = new LeaveRequest({ ...input.data, ...attachment, employee: response.locals.employee._id, history: [{ action: "created", actor: response.locals.employee._id }] });
+    await saveSubmission(row, () => LeaveRequest.exists({ _id: row._id }), cloudinary);
     response.status(201).json({ data: row });
   });
   router.get("/leaves/me", async (_request, response) => {
     response.json({ data: await LeaveRequest.find({ employee: response.locals.employee._id }).sort({ createdAt: -1 }).lean() });
   });
   router.get("/leaves", requirePermission("leave.view"), async (_request, response) => {
-    response.json({ data: await LeaveRequest.find().sort({ createdAt: -1 }).limit(200).lean() });
+    const owners = await visibleOwners(response.locals.employee, "leave.view");
+    response.json({ data: await LeaveRequest.find(owners.$in ? { employee: owners } : {}).sort({ createdAt: -1 }).limit(200).lean() });
+  });
+  router.get("/leaves/:leaveId/attachment", async (request, response) => {
+    const owners = await visibleOwners(response.locals.employee, "leave.view");
+    const row = isObjectIdOrHexString(request.params.leaveId)
+      ? await LeaveRequest.findOne({ _id: request.params.leaveId, ...(owners.$in ? { employee: owners } : {}) }).select("attachment +attachmentCloud")
+      : null;
+    await sendAttachment(response, cloudinary, row);
   });
   router.post("/leaves/:leaveId/:decision", requirePermission("leave.approve"), async (request, response) => {
     const input = z.object({ note: z.string().trim().max(1000).optional() }).strict().safeParse(request.body);
     if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Invalid decision." } });
-    const decision = z.enum(["approve", "reject", "cancel"]).parse(request.params.decision);
+    const parsedDecision = z.enum(["approve", "reject", "cancel"]).safeParse(request.params.decision);
+    if (!parsedDecision.success || !isObjectIdOrHexString(request.params.leaveId)) {
+      return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Invalid leave decision." } });
+    }
+    const decision = parsedDecision.data;
+    const actor = response.locals.employee;
+    const access = await workforceAccess(actor);
+    if (decision === "reject" && actor.role !== "super-admin" && !access.permissions.includes("leave.reject")) {
+      return response.status(403).json({ error: { code: "FORBIDDEN", message: "You do not have permission to reject leave requests." } });
+    }
+    const owners = await visibleOwners(actor, "leave.approve");
     const status = decision === "approve" ? "approved" : decision === "reject" ? "rejected" : "cancelled";
-    const row = await LeaveRequest.findOneAndUpdate({ _id: request.params.leaveId, status: "pending" }, {
+    const row = await LeaveRequest.findOneAndUpdate({ _id: request.params.leaveId, status: "pending", ...(owners.$in ? { employee: owners } : {}) }, {
       $set: { status },
       $push: { history: { action: decision, actor: response.locals.employee._id, note: input.data.note } },
     }, { new: true });
@@ -336,27 +380,42 @@ export function mountExtendedRoutes(router: Router) {
     response.json({ data: row });
   });
 
-  router.get("/tickets", requirePermission("ticket.view"), async (request, response) => {
-    const mine = request.query.mine === "true";
-    const filter = mine ? { owner: response.locals.employee._id } : {};
+  router.get("/tickets", async (request, response) => {
+    const filter = await ticketVisibility(response.locals.employee, "ticket.view", request.query.mine === "true");
     response.json({ data: await SupportTicket.find(filter).sort({ createdAt: -1 }).limit(200).lean() });
   });
-  router.post("/tickets", requirePermission("ticket.create"), async (request, response) => {
-    const input = z.object({ title: z.string().trim().min(1).max(200), description: z.string().trim().min(1).max(5000), category: z.string().trim().max(80).default("General"), confidential: z.boolean().default(false) }).strict().safeParse(request.body);
+  router.get("/tickets/:ticketId/attachment", async (request, response) => {
+    const filter = await ticketVisibility(response.locals.employee, "ticket.view");
+    const row = isObjectIdOrHexString(request.params.ticketId)
+      ? await SupportTicket.findOne({ _id: request.params.ticketId, ...filter }).select("attachment +attachmentCloud")
+      : null;
+    await sendAttachment(response, cloudinary, row);
+  });
+  router.post("/tickets", requirePermission("ticket.create"), attachmentBody, async (request, response) => {
+    const submission = await readSubmission(request, response);
+    if (!submission) return;
+    const input = z.object({ title: z.string().trim().min(1).max(200), description: z.string().trim().min(1).max(5000), category: z.string().trim().max(80).default("General"), confidential: z.boolean().default(false) }).strict().safeParse(submission.details);
     if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the ticket details." } });
-    const row = await SupportTicket.create({ ...input.data, owner: response.locals.employee._id, department: response.locals.employee.department });
+    const attachment = await uploadAttachment(submission.file, cloudinary, response);
+    if (!attachment) return;
+    const row = new SupportTicket({ ...input.data, ...attachment, owner: response.locals.employee._id, department: response.locals.employee.department });
+    await saveSubmission(row, () => SupportTicket.exists({ _id: row._id }), cloudinary);
     response.status(201).json({ data: row });
   });
   router.post("/tickets/:ticketId/messages", requirePermission("ticket.update"), async (request, response) => {
     const input = z.object({ body: z.string().trim().min(1).max(5000) }).strict().safeParse(request.body);
     if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Enter a message." } });
-    const row = await SupportTicket.findOneAndUpdate({ _id: request.params.ticketId }, { $push: { messages: { author: response.locals.employee._id, body: input.data.body } } }, { new: true });
+    const filter = await ticketVisibility(response.locals.employee, "ticket.update");
+    const id = request.params.ticketId;
+    const row = typeof id === "string" && isObjectIdOrHexString(id) && await SupportTicket.findOneAndUpdate({ _id: id, ...filter }, { $push: { messages: { author: response.locals.employee._id, body: input.data.body } } }, { new: true });
     if (!row) return response.status(404).json({ error: { code: "TICKET_NOT_FOUND", message: "Ticket not found." } });
     response.json({ data: row });
   });
   for (const [action, status] of [["resolve", "resolved"], ["reopen", "reopened"], ["close", "closed"]] as const) {
     router.post(`/tickets/:ticketId/${action}`, requirePermission("ticket.manage"), async (request, response) => {
-      const row = await SupportTicket.findByIdAndUpdate(request.params.ticketId, { $set: { status } }, { new: true });
+      const filter = await ticketVisibility(response.locals.employee, "ticket.manage");
+      const id = request.params.ticketId;
+      const row = typeof id === "string" && isObjectIdOrHexString(id) && await SupportTicket.findOneAndUpdate({ _id: id, ...filter }, { $set: { status } }, { new: true });
       if (!row) return response.status(404).json({ error: { code: "TICKET_NOT_FOUND", message: "Ticket not found." } });
       response.json({ data: row });
     });

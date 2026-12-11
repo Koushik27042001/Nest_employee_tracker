@@ -16,6 +16,8 @@ services:
         value: production
       - key: MONGODB_URI
         sync: false
+      - key: CLOUDINARY_URL
+        sync: false
       - key: WEB_ORIGIN
         value: https://koushik27042001.github.io
       - key: CROSS_SITE_COOKIES

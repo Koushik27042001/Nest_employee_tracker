@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import pino from "pino";
 import { z } from "zod";
 import { createApp } from "./app.ts";
+import { createCloudinary } from "./cloudinary.ts";
 import { RateLimitCounter } from "./rate-limit.ts";
 import { WorkforceRole } from "./workforce/management.ts";
 import {
@@ -49,6 +50,7 @@ try {
 let indexesReady = false;
 let draining = false;
 const workforce = workforceRoutes({
+  cloudinary: config.CLOUDINARY_URL ? createCloudinary(config.CLOUDINARY_URL) : undefined,
   secret: config.JWT_SECRET,
   superAdmin,
   revocations: {

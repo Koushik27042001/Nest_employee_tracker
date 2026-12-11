@@ -5,7 +5,10 @@ import { api, ApiError, message } from "./api";
 import type { Employee } from "./api";
 import { EmployeeAvatar, EmployeeProfile } from "./employee-profile";
 import { Management } from "./management";
+import { LoginIllustrations } from "./login-illustrations";
+import { Requests, can } from "./requests";
 import "./styles.css";
+import "./login.css";
 
 type Break = { category: string; startedAt: string; endedAt: string | null };
 type Attendance = { _id: string; businessDate: string; status: "working" | "on-break" | "checked-out"; checkedInAt: string; checkedOutAt: string | null; breaks: Break[]; totals: { elapsed: number; breaks: number; net: number } };
@@ -39,6 +42,7 @@ function Status({ record }: { record: Attendance | null }) {
 }
 function SignIn({ onLogin }: { onLogin: (employee: Employee) => void }) {
   const [error, setError] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState<"sign-in" | "password-reset" | null>(null);
   const [notice, setNotice] = useState("");
   const lock = useRef(false);
@@ -68,15 +72,21 @@ function SignIn({ onLogin }: { onLogin: (employee: Employee) => void }) {
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (lock.current) return;
+    const data = new FormData(event.currentTarget);
+    const identifier = String(data.get("identifier") ?? "").trim();
+    if (!identifier) {
+      setNotice("");
+      setError("Enter your Employee ID or email.");
+      return;
+    }
     lock.current = true;
     setNotice("");
     setPending("sign-in");
     setError("");
-    const data = new FormData(event.currentTarget);
     try {
       const { token } = await api<{ token: string }>("/auth/csrf-token");
       const result = await api<{ employee: Employee }>("/auth/login", {
-        identifier: data.get("identifier"),
+        identifier,
         password: data.get("password"),
       }, token);
       onLogin(result.employee);
@@ -87,29 +97,58 @@ function SignIn({ onLogin }: { onLogin: (employee: Employee) => void }) {
       setPending(null);
     }
   }
-  return <main className="auth">
-    <section className="auth-brand"><Brand /><h1>North Eastern Services for Technology India</h1></section>
-    <section className="auth-form"><form onSubmit={signIn}>
-      <h2>Sign in</h2>
-      <label>Employee ID or official email<input name="identifier" autoComplete="username" required maxLength={254} /></label>
-      <label>Password<input type="password" name="password" autoComplete="current-password" required /></label>
-      {error && <p className="error" role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
-      <button className="primary" disabled={pending !== null}>{pending === "sign-in" ? "Signing in…" : "Sign in"}</button>
-      <button type="button" className="ghost" disabled={pending !== null} onClick={(event) => {
-        const form = event.currentTarget.form;
-        if (form) void forgotPassword(form);
-      }}>{pending === "password-reset" ? "Requesting reset…" : "Forgot password"}</button>
-    </form></section>
+  return <main className="login">
+    <LoginIllustrations />
+    <section className="login-panel" aria-labelledby="login-title">
+      <div className="login-waves" aria-hidden="true" />
+      <div className="login-content">
+        <Brand />
+        <header>
+          <h1 id="login-title">CRM &amp; HRMS Portal</h1>
+          <p>Manage Customers, People and Operations in One Place.</p>
+        </header>
+        <form onSubmit={signIn} aria-busy={pending !== null}>
+          <label htmlFor="login-identifier">Employee ID or official email</label>
+          <div className="login-input">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5" /><path d="M5 21v-2a7 7 0 0 1 14 0v2" /></svg>
+            <input id="login-identifier" name="identifier" autoComplete="username" placeholder="Enter your ID or email" required maxLength={254} />
+          </div>
+          <label htmlFor="login-password">Password</label>
+          <div className="login-input">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2" /></svg>
+            <input id="login-password" type={showPassword ? "text" : "password"} name="password" autoComplete="current-password" placeholder="Enter your password" required />
+            <button type="button" className="login-password-toggle" aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-controls="login-password" onClick={() => setShowPassword((visible) => !visible)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z" /><circle cx="12" cy="12" r="2.5" />
+                {showPassword && <path d="m4 4 16 16" />}
+              </svg>
+            </button>
+          </div>
+          <button type="button" className="login-forgot" disabled={pending !== null} onClick={(event) => {
+            const form = event.currentTarget.form;
+            if (form) void forgotPassword(form);
+          }}>{pending === "password-reset" ? "Requesting reset…" : "Forgot password?"}</button>
+          {error && <p className="error" role="alert">{error}</p>}
+          {notice && <p className="login-notice" role="status">{notice}</p>}
+          <button className="login-submit" disabled={pending !== null}>
+            {pending === "sign-in" && <span className="login-spinner" aria-hidden="true" />}
+            {pending === "sign-in" ? "Signing in…" : "Sign in"}
+          </button>
+        </form>
+      </div>
+    </section>
   </main>;
 }
 
-const pages = ["Overview", "My attendance", "My breaks", "My profile"] as const;
+const pages = ["Overview", "My attendance", "My breaks", "Leave requests", "Support tickets", "My profile"] as const;
 const icons: Record<(typeof pages)[number], ReactNode> = {
   Overview: <path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z" />,
   "My attendance": <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4m10-4v4M3 10h18m-13 6 2 2 5-5" /></>,
   "My breaks": <path d="M4 7h13v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM17 8h2a2 2 0 0 1 0 4h-2M3 21h17" />,
   "My profile": <><circle cx="12" cy="8" r="4" /><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2" /></>,
+  "Leave requests": <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M8 3v4m8-4v4" /></>,
+  "Support tickets": <path d="M4 5h16v11H9l-5 4V5zm4 4h8m-8 3h5" />,
 };
 type WorkspaceProps = {
   employee: Employee;
@@ -256,7 +295,11 @@ function Workspace({ employee, onLogout, onProfileUpdate }: WorkspaceProps) {
   return <div className="workspace">
     <aside className="sidebar">
       <Brand />
-      <nav aria-label="Workspace navigation">{pages.map((item) => (
+      <nav aria-label="Workspace navigation">{pages.filter((item) => {
+        if (item === "Leave requests") return can(employee, "leave.create") || can(employee, "leave.view");
+        if (item === "Support tickets") return can(employee, "ticket.create") || can(employee, "ticket.view");
+        return true;
+      }).map((item) => (
         <button key={item} className={page === item ? "selected" : ""} aria-current={page === item ? "page" : undefined}
           onClick={() => setPage(item)}>
           <svg viewBox="0 0 24 24" aria-hidden="true">{icons[item]}</svg>{item}
@@ -330,6 +373,7 @@ function Workspace({ employee, onLogout, onProfileUpdate }: WorkspaceProps) {
         </>}
         {page === "My attendance" && <AttendanceHistory records={history} now={now} />}
         {page === "My breaks" && <BreakHistory records={history} now={now} />}
+        {(page === "Leave requests" || page === "Support tickets") && <Requests key={page} page={page} employee={employee} />}
         {page === "My profile" && <EmployeeProfile employee={employee} accountBusy={busy} onUpdate={onProfileUpdate}
           onUnauthenticated={onLogout} onSignOutAll={() => requestSignOut(true)}
           onChangePassword={(currentPassword, newPassword) => {

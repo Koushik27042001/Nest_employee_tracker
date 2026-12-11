@@ -1,4 +1,4 @@
-import type { Router } from "express";
+import type { RequestHandler, Router } from "express";
 import { randomBytes } from "node:crypto";
 import bcrypt from "bcrypt";
 import { model, Schema } from "mongoose";
@@ -86,10 +86,10 @@ const templates = [
   { key: "calling-agent", name: "Calling Agent", category: "agent", scope: "self" },
 ] as const;
 
-function requireSuperAdmin(_request: unknown, response: import("express").Response, next: import("express").NextFunction) {
+const requireSuperAdmin: RequestHandler = (_request, response, next) => {
   if (response.locals.employee.role === "super-admin") return next();
   response.status(403).json({ error: { code: "FORBIDDEN", message: "Super Admin access is required." } });
-}
+};
 const roleSchema = new Schema({
   key: { type: String, unique: true, required: true },
   name: { type: String, required: true },
@@ -121,20 +121,26 @@ function isDuplicate(error: unknown) {
   return typeof error === "object" && error !== null && "code" in error && error.code === 11000;
 }
 
-function requirePermission(permission: string) {
-  return async (_request: unknown, response: Parameters<Parameters<Router["get"]>[1]>[1], next: Parameters<Parameters<Router["get"]>[1]>[2]) => {
+type WorkforceAccess = Awaited<ReturnType<typeof workforceAccess>>;
+
+function requirePermission(permission: string): RequestHandler {
+  return async (_request, response, next) => {
     const actor: InstanceType<typeof Employee> = response.locals.employee;
     const access = await workforceAccess(actor);
-    if (actor.role === "super-admin" || access.permissions.includes(permission)) return next();
+    if (actor.role === "super-admin" || access.permissions.includes(permission)) {
+      response.locals.workforceAccess = access;
+      return next();
+    }
     response.status(403).json({ error: { code: "FORBIDDEN", message: "You do not have permission to perform this action." } });
   };
 }
 
 export function scopedEmployees(actor: InstanceType<typeof Employee>, scope: string) {
-  if (scope === "organization") return { role: { $ne: "super-admin" } };
-  if (scope === "department") return { role: { $ne: "super-admin" }, department: actor.department };
-  if (scope === "team") return { role: { $ne: "super-admin" }, department: actor.department, team: actor.team };
-  if (scope === "project") return { role: { $ne: "super-admin" }, projects: { $in: actor.projects ?? [] } };
+  const role = { $ne: "super-admin" as const };
+  if (scope === "organization") return { role };
+  if (scope === "department") return { role, department: actor.department };
+  if (scope === "team") return { role, department: actor.department, team: actor.team };
+  if (scope === "project") return { role, projects: { $in: actor.projects ?? [] } };
   return { _id: actor._id };
 }
 
@@ -177,7 +183,7 @@ export async function provisionEmployee(account: Omit<z.infer<typeof employeeAcc
 export function mountManagementRoutes(router: Router) {
   router.get("/management/workforce", requirePermission("employee.view"), async (request, response) => {
     const actor: InstanceType<typeof Employee> = response.locals.employee;
-    const { scope } = await workforceAccess(actor);
+    const { scope }: WorkforceAccess = response.locals.workforceAccess;
     const page = z.coerce.number().int().min(1).max(100000).default(1).safeParse(request.query.page);
     if (!page.success) return response.status(400).json({ error: { code: "INVALID_PAGE", message: "Enter a valid page number." } });
     const employees = await Employee.aggregate<{
@@ -198,7 +204,7 @@ export function mountManagementRoutes(router: Router) {
 
   router.get("/management/attendance", requirePermission("attendance.view"), async (request, response) => {
     const actor: InstanceType<typeof Employee> = response.locals.employee;
-    const access = await workforceAccess(actor);
+    const { scope }: WorkforceAccess = response.locals.workforceAccess;
     const input = z.object({
       page: z.coerce.number().int().min(1).max(100000).default(1),
       date: z.iso.date().optional(),
@@ -214,7 +220,7 @@ export function mountManagementRoutes(router: Router) {
     const businessDate = `${dateParts.find((part) => part.type === "year")?.value}-${dateParts.find((part) => part.type === "month")?.value}-${dateParts.find((part) => part.type === "day")?.value}`;
     const date = input.data.date ?? businessDate;
     const employeeFilters = [
-      scopedEmployees(actor, access.scope),
+      scopedEmployees(actor, scope),
       ...(input.data.department ? [{ department: input.data.department }] : []),
       ...(input.data.team ? [{ team: input.data.team }] : []),
       ...(input.data.employeeId ? [{ employeeId: input.data.employeeId.toUpperCase() }] : []),
@@ -323,7 +329,7 @@ export function mountManagementRoutes(router: Router) {
       return response.status(400).json({ error: { code: "INVALID_ROLE", message: "Choose an assignable role." } });
     }
     const actor: InstanceType<typeof Employee> = response.locals.employee;
-    const actorAccess = await workforceAccess(actor);
+    const actorAccess: WorkforceAccess = response.locals.workforceAccess;
     if (actor.role !== "super-admin") {
       if (!mayDelegateRole(actorAccess, targetRole)) {
         return response.status(403).json({ error: { code: "FORBIDDEN", message: "You cannot assign a role with broader access than your own." } });
