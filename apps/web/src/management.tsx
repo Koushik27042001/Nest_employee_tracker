@@ -37,6 +37,42 @@ const formatTime = new Intl.DateTimeFormat("en-IN", {
   hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata",
 });
 
+function RoleCard({ role }: { role: Role }) {
+  const groups = new Map<string, string[]>();
+  for (const permission of role.permissions) {
+    const separator = permission.indexOf(".");
+    const module = separator < 0 ? "Other" : permission.slice(0, separator);
+    const action = permission.slice(separator + 1);
+    const actions = groups.get(module) ?? [];
+    actions.push(action);
+    groups.set(module, actions);
+  }
+
+  return <article className="role-card">
+    <header className="role-card-header">
+      <h3>{role.name}</h3>
+      <span className="role-status" data-status={role.status}>{role.status}</span>
+    </header>
+    <dl className="role-card-meta">
+      <div><dt>Category</dt><dd className="role-category">{role.category}</dd></div>
+      <div><dt>Access scope</dt><dd>{scopes[role.scope] ?? role.scope}</dd></div>
+      {role.createdBy && <div><dt>Created by</dt><dd>{role.createdBy}</dd></div>}
+      {role.createdAt && <div><dt>Created</dt><dd>{new Date(role.createdAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}</dd></div>}
+    </dl>
+    {groups.size > 0 ? <details className="role-permissions">
+      <summary>{role.permissions.length} {role.permissions.length === 1 ? "permission" : "permissions"}</summary>
+      <div className="role-permission-groups">
+        {[...groups].map(([module, actions]) => <section className="role-permission-group" key={module}>
+          <h4>{module}</h4>
+          <ul className="permission-actions">
+            {actions.map((action) => <li key={action}>{action}</li>)}
+          </ul>
+        </section>)}
+      </div>
+    </details> : <p className="muted">No permissions</p>}
+  </article>;
+}
+
 function PermissionMatrix({ groups, selected, onChange }: {
   groups: PermissionGroup[];
   selected: Set<string>;
@@ -288,13 +324,11 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
         {page === "Roles" && canManageRoles && <>
           <section className="panel">
             <h2>Role directory</h2>
-            <div className="table-wrap"><table>
-              <thead><tr><th>Role</th><th>Category</th><th>Access scope</th><th>Status</th><th>Created by</th><th>Created</th><th>Permissions</th></tr></thead>
-              <tbody>{roles?.map((role) => <tr key={role.key}><td>{role.name}</td><td>{role.category}</td>
-                <td>{scopes[role.scope] ?? role.scope}</td><td>{role.status}</td><td>{role.createdBy ?? "—"}</td>
-                <td>{role.createdAt ? new Date(role.createdAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td>
-                <td>{role.permissions.join(", ")}</td></tr>)}</tbody>
-            </table></div>
+            {roles === null
+              ? <p className="muted">{error ? "Roles could not be loaded." : "Loading roles…"}</p>
+              : roles.length > 0
+                ? <div className="role-directory">{roles.map((role) => <RoleCard key={role.key} role={role} />)}</div>
+                : <p className="muted">No roles found.</p>}
           </section>
           {isSuperAdmin && <div className="overview-grid role-management">
             <section className="panel profile role-editor"><form onSubmit={createRole}>

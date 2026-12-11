@@ -103,6 +103,25 @@ dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .profile fieldset { display: grid; gap: .65rem; min-width: 0; border: 1px solid var(--border); border-radius: .45rem; padding: .75rem; margin: 0; }
 .profile legend { font-size: .85rem; color: var(--muted); padding-inline: .25rem; }
 .role-management { margin-top: 1rem; }
+.role-directory { display: grid; gap: .75rem; margin-top: 1rem; }
+.role-card { min-width: 0; padding: clamp(.75rem, 2vw, 1.1rem); border: 1px solid var(--border); border-radius: .55rem; }
+.role-card-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; }
+.role-card-header h3 { font-size: 1rem; overflow-wrap: anywhere; }
+.role-status { padding: .2rem .55rem; border-radius: .35rem; background: #eef2f6; color: var(--navy); font-size: .78rem; font-weight: 700; text-transform: capitalize; }
+.role-status[data-status="active"] { background: #e5f4eb; color: #18583a; }
+.role-card-meta { display: flex; flex-wrap: wrap; gap: .55rem 1.75rem; margin: .75rem 0; font-size: .85rem; }
+.role-card-meta div { min-width: 0; }
+.role-card-meta dt { color: var(--muted); font-size: .75rem; }
+.role-card-meta dd { margin: .2rem 0 0; overflow-wrap: anywhere; }
+.role-category { text-transform: capitalize; }
+.role-permissions { border-top: 1px solid var(--border); }
+.role-permissions summary { padding: .65rem .15rem 0; cursor: pointer; font-size: .85rem; font-weight: 700; }
+.role-permissions summary:focus-visible { outline: 3px solid #637f9a; outline-offset: 3px; }
+.role-permission-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .6rem; margin-top: .65rem; }
+.role-permission-group { min-width: 0; padding: .65rem; border-radius: .4rem; background: #f5f7fa; }
+.role-permission-group h4 { margin: 0 0 .4rem; font-size: .83rem; text-transform: capitalize; overflow-wrap: anywhere; }
+.role-permission-group ul { margin: 0; padding: 0; list-style: none; }
+.role-permission-group li { padding: .18rem .4rem; border: 1px solid var(--border); border-radius: .3rem; background: #fff; font-size: .75rem; text-transform: capitalize; overflow-wrap: anywhere; }
 .role-editor { grid-column: 1 / -1; min-width: 0; }
 .role-editor form { margin-top: 0; gap: 1rem; }
 .role-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .8rem; }
