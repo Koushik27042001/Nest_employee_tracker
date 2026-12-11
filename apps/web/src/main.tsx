@@ -32,7 +32,7 @@ function totals(record: Attendance | null, now: number) {
   return { elapsed, breaks, net: Math.max(0, elapsed - breaks) };
 }
 function Brand() {
-  return <div className="brand"><img src="/NEST_India_Logo.svg" width={1454} height={465} alt="NEST India" /></div>;
+  return <div className="brand"><img src={`${import.meta.env.BASE_URL}NEST_India_Logo.svg`} width={1454} height={465} alt="NEST India" /></div>;
 }
 function Status({ record }: { record: Attendance | null }) {
   return <span className={`status ${record?.status ?? "idle"}`}><span />{record ? statuses[record.status] : "Not checked in"}</span>;

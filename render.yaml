@@ -17,7 +17,9 @@ services:
       - key: MONGODB_URI
         sync: false
       - key: WEB_ORIGIN
-        sync: false
+        value: https://koushik27042001.github.io
+      - key: CROSS_SITE_COOKIES
+        value: "true"
       - key: JWT_SECRET
         generateValue: true
       - key: MONGODB_MAX_POOL_SIZE

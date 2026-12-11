@@ -27,12 +27,16 @@ export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) { super(message); }
 }
 
+export function apiUrl(path: string) {
+  return `${import.meta.env.VITE_API_ORIGIN ?? ""}/api/v1${path}`;
+}
+
 export async function api<T>(path: string, body?: object, token?: string, method = body === undefined ? "GET" : "POST"): Promise<T> {
   const binary = body instanceof Blob;
   const headers = new Headers();
   if (token) headers.set("X-CSRF-Token", token);
   if (body !== undefined) headers.set("Content-Type", binary ? body.type : "application/json");
-  const response = await fetch(`/api/v1${path}`, {
+  const response = await fetch(apiUrl(path), {
     credentials: "include",
     method,
     headers,

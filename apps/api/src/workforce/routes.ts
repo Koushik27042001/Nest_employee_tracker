@@ -47,11 +47,13 @@ export function workforceRoutes(options: {
   revocations: Revocations;
   secure: boolean;
   origin: string;
+  partitionedCookies?: boolean;
   superAdmin?: SuperAdminIdentity;
 }) {
   const router = Router();
   const auth = jwtAuth(options.secret);
-  const cookie = { httpOnly: true, sameSite: "lax" as const, secure: options.secure, path: "/" };
+  const partitioned = options.secure && options.partitionedCookies === true;
+  const cookie = { httpOnly: true, sameSite: partitioned ? "none" as const : "lax" as const, partitioned, secure: options.secure, path: "/" };
   router.use((_request, response, next) => {
     response.setHeader("Cache-Control", "no-store");
     next();

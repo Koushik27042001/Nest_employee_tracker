@@ -18,6 +18,7 @@ const environment = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   WEB_ORIGIN: z.url().refine((value) => /^https?:/u.test(value) && new URL(value).origin === value),
+  CROSS_SITE_COOKIES: z.enum(["true", "false"]).default("false"),
   MONGODB_URI: z.string().regex(/^mongodb(?:\+srv)?:\/\//u),
   CLOUDINARY_URL: z.union([
     z.literal(""),
@@ -64,6 +65,7 @@ const workforce = workforceRoutes({
   },
   secure: config.NODE_ENV === "production",
   origin: config.WEB_ORIGIN,
+  partitionedCookies: config.CROSS_SITE_COOKIES === "true",
 });
 const app = createApp(config.WEB_ORIGIN, {
   trustProxy: config.TRUST_PROXY_HOPS,

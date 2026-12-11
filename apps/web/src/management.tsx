@@ -233,7 +233,7 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
 
   return <div className="workspace">
     <aside className="sidebar">
-      <div className="brand"><img src="/NEST_India_Logo.svg" width={1454} height={465} alt="NEST India" /></div>
+      <div className="brand"><img src={`${import.meta.env.BASE_URL}NEST_India_Logo.svg`} width={1454} height={465} alt="NEST India" /></div>
       <nav aria-label="Management navigation">{pages.map((item) =>
         <button key={item} className={page === item ? "selected" : ""} aria-current={page === item ? "page" : undefined}
           disabled={busy}

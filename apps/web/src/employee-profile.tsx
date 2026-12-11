@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { api, ApiError, message } from "./api";
+import { api, ApiError, apiUrl, message } from "./api";
 import type { Employee } from "./api";
 
 const dateFormat = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeZone: "UTC" });
@@ -10,7 +10,7 @@ export function EmployeeAvatar({ employee, large = false }: { employee: Employee
   const initials = employee.name.trim().split(/\s+/u).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
   return <span className={`avatar${large ? " avatar-large" : ""}`} aria-hidden="true">
     {initials}
-    {employee.photoUpdatedAt && <img key={employee.photoUpdatedAt} src={`/api/v1/profile/photo?v=${encodeURIComponent(employee.photoUpdatedAt)}`}
+    {employee.photoUpdatedAt && <img key={employee.photoUpdatedAt} crossOrigin="use-credentials" src={apiUrl(`/profile/photo?v=${encodeURIComponent(employee.photoUpdatedAt)}`)}
       alt="" onError={(event) => { event.currentTarget.hidden = true; }} />}
   </span>;
 }
