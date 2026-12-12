@@ -2,11 +2,20 @@ import bcrypt from "bcrypt";
 import express from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
-import { mayDelegateRole, mountManagementRoutes, scopeAllowsDelegation, workforceAccess, WorkforceRole } from "./management.ts";
+import { mayDelegateRole, mountManagementRoutes, scopedEmployees, scopeAllowsDelegation, workforceAccess, WorkforceRole } from "./management.ts";
 import { AuditLog, Employee } from "./models.ts";
 import { mountExtendedRoutes } from "./modules.ts";
 
 describe("role assignment boundaries", () => {
+  it("excludes archived employees in every scope without filtering inactive employees", () => {
+    const actor = new Employee({ department: "HR", team: "Management" });
+    for (const scope of ["organization", "department", "team", "project", "self"]) {
+      const filter = scopedEmployees(actor, scope);
+      expect(filter.archived).toEqual({ $ne: true });
+      expect(filter).not.toHaveProperty("active");
+    }
+  });
+
   it("limits delegation to the actor's access scope", () => {
     expect(scopeAllowsDelegation("department", "team")).toBe(true);
     expect(scopeAllowsDelegation("department", "organization")).toBe(false);

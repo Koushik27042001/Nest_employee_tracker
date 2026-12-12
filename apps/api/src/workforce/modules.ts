@@ -143,10 +143,7 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
     if (!paging) return response.status(400).json({ error: { code: "INVALID_PAGE", message: "Enter a valid page number." } });
     const employee = response.locals.employee;
     const access = await workforceAccess(employee);
-    const match = access.scope === "organization" ? { role: { $ne: "super-admin" as const } } :
-      access.scope === "department" ? { role: { $ne: "super-admin" }, department: employee.department } :
-      access.scope === "team" ? { role: { $ne: "super-admin" }, department: employee.department, team: employee.team } :
-      access.scope === "project" ? { role: { $ne: "super-admin" }, projects: { $in: employee.projects ?? [] } } : { _id: employee._id };
+    const match = scopedEmployees(employee, access.scope);
     const [rows, total] = await Promise.all([
       Employee.find(match as never).sort({ employeeId: 1 }).skip((paging.page - 1) * paging.pageSize).limit(paging.pageSize).lean(),
       Employee.countDocuments(match as never),
@@ -297,7 +294,7 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
   router.put("/shifts/:shiftId/assignments", requirePermission("shift.assign"), async (request, response) => {
     const input = z.object({ employeeId: z.string().trim().min(1), effectiveFrom: z.iso.date(), effectiveTo: z.iso.date().optional() }).strict().safeParse(request.body);
     if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the assignment." } });
-    const employee = await Employee.findOne({ employeeId: input.data.employeeId.toUpperCase() });
+    const employee = await Employee.findOne({ archived: { $ne: true }, employeeId: input.data.employeeId.toUpperCase() });
     if (!employee) return response.status(404).json({ error: { code: "EMPLOYEE_NOT_FOUND", message: "Employee not found." } });
     const shift = await Shift.findById(request.params.shiftId);
     if (!shift) return response.status(404).json({ error: { code: "SHIFT_NOT_FOUND", message: "Shift not found." } });
@@ -446,7 +443,7 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
   router.post("/collections", requirePermission("collection.create"), async (request, response) => {
     const input = z.object({ project: z.string().trim().max(120).optional(), campaign: z.string().trim().max(120).optional(), assigneeId: z.string().trim().max(80).optional(), accountReference: z.string().trim().min(1).max(120), amount: z.number().min(0).optional(), status: z.enum(["new", "in-progress", "promised", "paid", "closed"]).default("new"), notes: z.string().trim().max(5000).optional() }).strict().safeParse(request.body);
     if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the collection record." } });
-    const assignee = input.data.assigneeId ? await Employee.findOne({ employeeId: input.data.assigneeId.toUpperCase() }) : null;
+    const assignee = input.data.assigneeId ? await Employee.findOne({ archived: { $ne: true }, employeeId: input.data.assigneeId.toUpperCase() }) : null;
     const row = await CollectionRecord.create({ ...input.data, assignee: assignee?._id });
     response.status(201).json({ data: row });
   });
@@ -468,7 +465,7 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
     response.json({ data: { employees, activeAttendance: attendance, pendingLeaves: leaves, openTickets: tickets } });
   });
   router.get("/reports/export", requirePermission("report.export"), async (_request, response) => {
-    const rows = await Employee.find({ role: { $ne: "super-admin" } }).sort({ employeeId: 1 }).lean();
+    const rows = await Employee.find({ archived: { $ne: true }, role: { $ne: "super-admin" } }).sort({ employeeId: 1 }).lean();
     const csv = ["Employee ID,Name,Email,Department,Team,Status", ...rows.map((row) => [row.employeeId, row.name, row.email, row.department, row.team, row.active ? "Active" : "Inactive"].map((value) => `"${String(value).replace(/"/gu, '""')}"`).join(","))].join("\n");
     response.setHeader("Content-Type", "text/csv; charset=utf-8");
     response.setHeader("Content-Disposition", 'attachment; filename="workforce.csv"');

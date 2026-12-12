@@ -10,6 +10,7 @@ const employeeSchema = new Schema({
   role: { type: String, enum: ["employee", "super-admin"], default: "employee", immutable: true },
   workforceRole: { type: String },
   active: { type: Boolean, required: true, default: true },
+  archived: Boolean,
   authVersion: { type: Number, required: true, default: 0 },
   department: { type: String, required: true },
   team: { type: String, required: true },

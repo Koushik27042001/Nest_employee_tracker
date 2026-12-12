@@ -140,12 +140,12 @@ function requirePermission(permission: string): RequestHandler {
 }
 
 export function scopedEmployees(actor: InstanceType<typeof Employee>, scope: string) {
-  const role = { $ne: "super-admin" as const };
-  if (scope === "organization") return { role };
-  if (scope === "department") return { role, department: actor.department };
-  if (scope === "team") return { role, department: actor.department, team: actor.team };
-  if (scope === "project") return { role, projects: { $in: actor.projects ?? [] } };
-  return { _id: actor._id };
+  const visible = { archived: { $ne: true }, role: { $ne: "super-admin" as const } };
+  if (scope === "organization") return visible;
+  if (scope === "department") return { ...visible, department: actor.department };
+  if (scope === "team") return { ...visible, department: actor.department, team: actor.team };
+  if (scope === "project") return { ...visible, projects: { $in: actor.projects ?? [] } };
+  return { _id: actor._id, archived: visible.archived };
 }
 
 export function scopeAllowsDelegation(actorScope: string, targetScope: string) {
