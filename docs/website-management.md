@@ -2,6 +2,12 @@
 
 NEST_INDIA is a static GitHub Pages site. The Tracker API writes to the existing MONGODB_URI database through WebsiteRecord (websiterecords). No browser has database credentials. The module is in apps/api/src/website. The workforce router provides the signed cookie session, revocation checks, CSRF, role resolver and shared rate limits. The public router uses an active employee lookup for feedback. Keep these dependencies behind adapters if extracting the module later.
 
+## Current GitHub Pages deployment
+
+The portal at https://koushik27042001.github.io/Nest_employee_tracker/ uses https://nest-employee-tracker.onrender.com while the custom domains are pending. The Pages workflow selects this backend for the current GitHub Pages address even if VITE_API_ORIGIN already names the future domain. Keep Render WEB_ORIGIN set to https://koushik27042001.github.io and CROSS_SITE_COOKIES set to true for this deployment. Rebuild Pages to replace the API address embedded in the JavaScript bundle.
+
+The settings below describe the future custom-domain deployment. First verify both DNS records and TLS certificates and check the API readiness endpoint. At cutover set the Tracker Pages variable VITE_API_ORIGIN, update WEB_ORIGIN and CROSS_SITE_COOKIES in Render and render.yaml, and rebuild the portal on its custom domain.
+
 ## Before cutover
 
 1. Back up Tracker MongoDB and the current production deployment settings. Keep both previous releases available. The removed local website backend sources are outside both repositories in website-legacy-backup. They contain no database export. If a Supabase project ever ran, export its records privately, reconcile employee identifiers and consent, and verify counts before decommissioning it. There is no automatic import or remote deletion.
