@@ -452,7 +452,7 @@ function App() {
       : current);
   }
   const props = { employee, onLogout: logout, onProfileUpdate: updateProfile };
-  return management && !personal
+  return management && (employee.role === "super-admin" || !personal)
     ? <Management {...props} attendance={<Workspace {...props} attendanceOnly />} onPersonal={() => setPersonal(true)} />
     : <Workspace {...props} onManagement={management ? () => setPersonal(false) : undefined} />;
 }

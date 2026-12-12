@@ -458,7 +458,7 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
   router.get("/reports/summary", requirePermission("report.view"), async (_request, response) => {
     const [employees, attendance, leaves, tickets] = await Promise.all([
       Employee.countDocuments({ active: true, role: { $ne: "super-admin" } }),
-      Attendance.countDocuments({ checkedOutAt: null }),
+      response.locals.employee.role === "super-admin" ? undefined : Attendance.countDocuments({ checkedOutAt: null }),
       LeaveRequest.countDocuments({ status: "pending" }),
       SupportTicket.countDocuments({ status: { $in: ["open", "in-progress", "reopened"] } }),
     ]);

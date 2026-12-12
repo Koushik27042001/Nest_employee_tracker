@@ -15,6 +15,10 @@ type Role = {
   permissions: string[]; status: string; createdBy?: string; createdAt?: string | null;
 };
 type Credentials = { employeeId: string; email: string; roleName: string; password: string };
+type Directory = {
+  hasNext: boolean;
+  employees: { employeeId: string; name: string; department: string; team: string; active: boolean }[];
+};
 type AttendanceRoster = {
   date: string;
   hasNext: boolean;
@@ -142,7 +146,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
   onProfileUpdate: (employee: Employee) => void;
 }) {
   const isSuperAdmin = employee.role === "super-admin";
-  const canViewWorkforce = employee.permissions?.includes("attendance.view") ?? isSuperAdmin;
+  const canViewWorkforce = isSuperAdmin || employee.permissions?.includes("attendance.view");
   const canManageRoles = employee.permissions?.includes("role.manage") ?? isSuperAdmin;
   const canProvision = isSuperAdmin || (employee.scope === "organization" &&
     can(employee, "employee.create") && can(employee, "employee.assign"));
@@ -157,6 +161,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
     "My profile",
   ];
   const [page, setPage] = useState<Page>(pages[0]);
+  const [directory, setDirectory] = useState<Directory | null>(null);
   const [rosterPage, setRosterPage] = useState(1);
   const [revision, setRevision] = useState(0);
   const [roles, setRoles] = useState<Role[] | null>(null);
@@ -190,7 +195,11 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       if (cause instanceof ApiError && cause.status === 401) onLogout();
       else setError(message(cause));
     }
-    if (page === "Workforce") {
+    if (page === "Workforce" && isSuperAdmin) {
+      void api<Directory>(`/management/workforce?page=${rosterPage}`).then(data => {
+        if (active) setDirectory(data);
+      }).catch(fail);
+    } else if (page === "Workforce") {
       const query = new URLSearchParams({ page: String(rosterPage), date: appliedDate });
       if (appliedStatus) query.set("status", appliedStatus);
       if (appliedDepartment) query.set("department", appliedDepartment);
@@ -216,7 +225,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       }).catch(fail);
     }
     return () => { active = false; };
-  }, [page, canProvision, canManageRoles, appliedDate, appliedStatus, appliedDepartment, appliedTeam, appliedEmployeeId, rosterPage, revision, onLogout]);
+  }, [page, isSuperAdmin, canProvision, canManageRoles, appliedDate, appliedStatus, appliedDepartment, appliedTeam, appliedEmployeeId, rosterPage, revision, onLogout]);
 
   async function submit<T>(
     path: string, body: object, method: string, success: string, form?: HTMLFormElement, afterSuccess?: (result: T) => void,
@@ -290,7 +299,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
     <aside className="sidebar">
       <div className="brand"><img src={`${import.meta.env.BASE_URL}NEST_India_Logo.svg`} width={1454} height={465} alt="NEST India" /></div>
       <nav aria-label="Management navigation">
-        <button disabled={busy} onClick={onPersonal}>My attendance</button>
+        {!isSuperAdmin && <button disabled={busy} onClick={onPersonal}>My attendance</button>}
         {pages.map((item) =>
         <button key={item} className={page === item ? "selected" : ""} aria-current={page === item ? "page" : undefined}
           disabled={busy}
@@ -305,10 +314,28 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
         <div className="page-title"><h1>{page}</h1></div>
         {error && <p className="error" role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
-        {page === pages[0] && <div style={{ marginBottom: "1rem" }}>{attendance}</div>}
+        {!isSuperAdmin && page === pages[0] && <div style={{ marginBottom: "1rem" }}>{attendance}</div>}
         {page === "Initial passwords" && isSuperAdmin && <InitialPasswords />}
         {page === "Website Management" && <Website />}
-        {page === "Workforce" && <section className="panel">
+        {page === "Workforce" && isSuperAdmin && <section className="panel">
+          <div className="section-heading"><h2>Employee directory</h2>
+            <button className="secondary" onClick={() => setRevision(value => value + 1)}>Refresh</button></div>
+          {directory && <>
+            <div className="table-wrap"><table>
+              <thead><tr><th>Employee</th><th>Department</th><th>Team</th><th>Account status</th></tr></thead>
+              <tbody>{directory.employees.map(row => <tr key={row.employeeId}>
+                <td>{row.name} · {row.employeeId}</td><td>{row.department}</td><td>{row.team}</td>
+                <td>{row.active ? "Active" : "Inactive"}</td>
+              </tr>)}</tbody>
+            </table></div>
+            {!directory.employees.length && <p className="muted">No employees found.</p>}
+            <div className="actions">
+              <button className="secondary" disabled={rosterPage === 1} onClick={() => setRosterPage(rosterPage - 1)}>Previous</button>
+              <button className="secondary" disabled={!directory.hasNext} onClick={() => setRosterPage(rosterPage + 1)}>Next</button>
+            </div>
+          </>}
+        </section>}
+        {page === "Workforce" && !isSuperAdmin && <section className="panel">
           <div className="section-heading"><h2>Organization attendance</h2>
             <button className="secondary" onClick={() => setRevision((value) => value + 1)}>Refresh</button></div>
           <div className="profile-grid" style={{ marginBlock: "1rem" }}>

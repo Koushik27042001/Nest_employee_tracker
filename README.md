@@ -34,7 +34,7 @@ Sign in with `SUPER_ADMIN_ID` or `SUPER_ADMIN_EMAIL` and the configured password
 
 To rotate the password, edit `SUPER_ADMIN_PASSWORD` and rerun bootstrap. To rotate the ID or email, update the corresponding values, rerun bootstrap and restart the API. A successful credential change revokes earlier sign-ins. The bootstrap updates the single admin account, and an ID or email shared with a regular employee is rejected. Keep setup secrets in the developer's protected environment or secret manager. Only the bootstrap process needs the plaintext password.
 
-Management accounts open the management workspace rather than the employee attendance check-in/out screen. Super Admins can create roles with a permission matrix and assign roles; HR and Admin have separate seeded permissions, and team, department, project and organization scopes are enforced by the API. The management attendance view is read-only and supports date, employee, department, team and status filters. Other modules in the implementation checklist remain planned.
+Management accounts open the management workspace rather than the employee attendance check-in/out screen. Super Admins can create roles with a permission matrix and assign roles; HR and Admin have separate seeded permissions, and team, department, project and organization scopes are enforced by the API. Super Admin sees the employee directory and cannot access attendance or breaks. For other authorized managers, the management attendance view is read-only and supports date, employee, department, team and status filters. Other modules in the implementation checklist remain planned.
 
 ## Deployment
 

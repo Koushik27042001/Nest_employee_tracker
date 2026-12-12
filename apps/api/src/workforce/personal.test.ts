@@ -22,7 +22,7 @@ const app = createApp(origin, {
 afterEach(() => vi.restoreAllMocks());
 
 it.each(["hr", "admin", "super-admin", "team-leader", "operations-head", "collections", "custom-manager", "calling-agent"])(
-  "%s checks in and out and requests leave only for their own employee ID", async workforceRole => {
+  "%s has role-appropriate attendance access and requests leave for their own ID", async workforceRole => {
     const admin = workforceRole === "super-admin";
     const actor = new Employee({ ...identity, workforceRole, role: admin ? "super-admin" : "employee",
       shift: { name: "General", start: "09:00", end: "18:00" } });
@@ -37,10 +37,26 @@ it.each(["hr", "admin", "super-admin", "team-leader", "operations-head", "collec
     vi.spyOn(LeaveRequest, "exists").mockResolvedValue(null);
     vi.spyOn(LeaveRequest.prototype, "save").mockResolvedValue(undefined);
     const post = (path: string) => request(app).post("/api/v1"+path).set(headers);
-    await post("/attendance/check-in").send({}).expect(201);
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ employee: actor.id }));
-    await post("/attendance/check-out").send({}).expect(200);
-    expect(update).toHaveBeenCalledWith(expect.objectContaining({ employee: actor.id }), expect.anything());
+    if (admin) {
+      const get = (path: string) => request(app).get("/api/v1"+path).set(headers);
+      const { body } = await get("/auth/me").expect(200);
+      expect(body.data.personalAttendance).toBe(false);
+      expect(body.data.permissions).not.toContain("attendance.view");
+      expect(body.data.permissions).not.toContain("break.create");
+      for (const path of ["/attendance/overview", "/breaks/me", "/attendance/corrections", "/management/attendance", "/live/attendance"]) {
+        await get(path).expect(403);
+      }
+      for (const path of ["/attendance/check-in", "/attendance/check-out", "/breaks/start", "/breaks/end", "/attendance/corrections"]) {
+        await post(path).send({}).expect(403);
+      }
+      expect(create).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+    } else {
+      await post("/attendance/check-in").send({}).expect(201);
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ employee: actor.id }));
+      await post("/attendance/check-out").send({}).expect(200);
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ employee: actor.id }), expect.anything());
+    }
     const result = await post("/leaves").send({
       leaveType: "Annual", startDate: "2027-01-12", endDate: "2027-01-13", reason: "Travel",
     }).expect(201);

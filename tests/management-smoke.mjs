@@ -11,7 +11,7 @@ try {
   let record = null;
   let available = true;
   let role = "HR";
-  const managers = ["Admin","Operations Head","Team Leader","Collections","Custom Manager","Super Admin"];
+  const managers = ["Admin","Operations Head","Team Leader","Collections","Custom Manager"];
   const writes = [];
   await page.route("**/*", async route => {
     const req = route.request();
@@ -21,6 +21,7 @@ try {
       return route.fulfill({ path: "apps/web/dist" + (path === "/" ? "/index.html" : path) });
     }
     const endpoint = path.slice(7);
+    if (role === "Super Admin" && /\/(attendance|breaks)\b/.test(endpoint)) errors.push(endpoint);
     if (req.method() === "POST") writes.push(endpoint);
     const now = new Date().toISOString();
     if (endpoint === "/attendance/check-in") record = { checkedInAt: now, status: "working", breaks: [] };
@@ -31,6 +32,7 @@ try {
         permissions: role === "Collections" || role === "Custom Manager" ? ["leave.create"] : ["employee.create","employee.assign","attendance.view","leave.create","leave.view"] },
       "/admin/initial-password/MGT001": req.method() === "GET" ? { available } :
         { employeeId:"MGT001",email:"test@example.org",password:"test-value" },
+      "/management/workforce": { employees: [], hasNext: false },
       "/management/attendance": { employees: [] },
       "/auth/csrf-token": { token:"test" },
       "/admin/account-roles": [{key:"team-leader",category:"management",name:"Team Leader",status:"active"}],
@@ -77,6 +79,10 @@ try {
     await page.getByText(/Checked out at/).waitFor();
     console.log(role, "attendance passed");
   }
+  role = "Super Admin";
+  await page.reload();
+  await page.getByRole("heading", { name: "Employee directory" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: /attendance|break|check in|check out/i }).count(), 0);
   await click("Initial passwords");
   await fill({ employeeId:"MGT001" });
   await click("Show initial password");

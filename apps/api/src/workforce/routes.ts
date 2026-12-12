@@ -214,6 +214,10 @@ export function workforceRoutes(options: {
   router.get("/website/my-reviews", myReviews);
   router.use("/website/admin", adminRoutes(workforceAccess));
   const initialSecret = process.env.INITIAL_PASSWORD_SECRET || options.secret;
+  router.use(["/attendance", "/breaks", "/management/attendance", "/live/attendance"], (_request, response, next) => {
+    if (response.locals.employee.role !== "super-admin") return next();
+    response.status(403).json({ error: { code: "FORBIDDEN", message: "Attendance and breaks are unavailable for Super Admin." } });
+  });
   mountManagementRoutes(router, initialSecret);
   mountProfileRoutes(router, options.cloudinary);
   const passwordLimit = sharedRateLimit("password-change", 8, 15 * 60_000, "Too many password change attempts. Try again later.", {

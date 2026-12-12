@@ -26,9 +26,9 @@ const permissionActions = {
 } as const;
 const permissionKeys = Object.entries(permissionActions)
   .flatMap(([module, actions]) => actions.map((action) => `${module}.${action}`));
-const allPermissions = permissionKeys;
+const adminPermissions = permissionKeys.filter(key => !/^(attendance|break)\./u.test(key));
 const permissions = {
-  "super-admin": allPermissions,
+  "super-admin": adminPermissions,
   hr: [
     "employee.view", "employee.create", "employee.update", "employee.assign",
     "attendance.view", "attendance.update", "attendance.approve",
@@ -112,7 +112,7 @@ export async function workforceAccess(employee: InstanceType<typeof Employee>) {
   const granted = new Set<string>(active ? customRole?.permissions ?? permissions[key as keyof typeof permissions] ?? [] : []);
   if (active && role?.category === "management") granted.add("leave.create");
   return {
-    personalAttendance: active && (role?.category === "management" || role?.scope === "self"),
+    personalAttendance: key !== "super-admin" && active && (role?.category === "management" || role?.scope === "self"),
     roleKey: role?.key ?? "calling-agent",
     roleName: role?.name ?? "Calling Agent",
     roleCategory: role?.category ?? "agent",
@@ -339,7 +339,7 @@ export function mountManagementRoutes(router: Router, secret?: string) {
     const custom = await WorkforceRole.find({ status: "active" }).sort({ name: 1 }).lean();
     const builtIn = templates.map(role => ({ ...role, status: "active", permissions: [...permissions[role.key]] }));
     const roles = [...builtIn, ...custom].filter(role =>
-      role.key !== "super-admin" && mayDelegateRole(access, role));
+      role.key !== "super-admin" && (response.locals.employee.role === "super-admin" || mayDelegateRole(access, role)));
     response.json({ data: roles.map(({ key, category, name, status }) => ({ key, category, name, status })) });
   });
   router.post("/admin/employees", requirePermission("employee.create"), async (request, response) => {
