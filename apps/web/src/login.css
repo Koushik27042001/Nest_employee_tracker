@@ -1,103 +1,56 @@
 .login {
-  --login-orange: #f97316;
-  --login-orange-dark: #ea580c;
-  --login-orange-light: #fff3e8;
-  --login-text: #202124;
-  --login-muted: #6b7280;
-  --login-border: #d1d5db;
-  display: grid;
-  grid-template-columns: minmax(0, 52fr) minmax(0, 48fr);
-  min-height: 100dvh;
-  isolation: isolate;
-  overflow: clip;
-  background: #fff;
+  --login-orange: #ff933f;
+  --login-orange-dark: #67eaff;
+  --login-orange-light: #124252;
+  --login-muted: #a3b7c9;
+  --login-text: #f3faff;
+  --login-border: #355269;
+  color-scheme: dark;
   color: var(--login-text);
-}
-
-.login-illustrations {
+  min-height: 100dvh;
   display: grid;
-  grid-template-rows: 1fr auto;
-  min-width: 0;
-  padding: clamp(1rem, 3vw, 3rem);
-  background: radial-gradient(ellipse at center, #513324, #241712);
-}
-.login-slide-frame {
-  position: relative;
-  isolation: isolate;
-}
-.login-slide {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-}
-.login-slide img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.login-slide.is-previous { z-index: 1; opacity: 1; }
-.login-slide.is-active {
-  z-index: 2;
-  opacity: 1;
-  transition: opacity 1.2s ease-in-out;
-}
-.login-illustrations[data-paused="true"] .login-slide { transition: none; }
-.login-slide-controls {
-  justify-self: center;
-  display: flex;
+  grid-template-columns: minmax(0, 42rem) minmax(23rem, 30rem);
+  place-content: center;
   align-items: center;
-  gap: .2rem;
-  padding: .25rem .45rem;
-  border: 1px solid #ffffff38;
-  border-radius: 2rem;
-  background: #241712a8;
-}
-.login-slide-dot, .login-slide-pause {
-  display: grid;
-  place-items: center;
-  min-width: 2.75rem;
-  min-height: 2.75rem;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: #fff;
-}
-.login-slide-dot::before { content: ""; width: .45rem; height: .45rem; border-radius: 1rem; background: #ffffffab; }
-.login-slide-pause { display: inline-flex; gap: .35rem; padding-inline: .7rem; font-size: .85rem; font-weight: 700; }
-.login-slide-controls button:hover:not(:disabled) { background: #ffffff26; }
-.login-slide-dot[aria-pressed="true"]::before { width: .95rem; background: #ff9c56; }
-.login-slide-pause svg { width: .95rem; height: .95rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-
-.login-panel {
-  position: relative;
-  display: grid;
-  min-width: 0;
-  place-items: center;
-  isolation: isolate;
-  padding: clamp(3rem, 9vh, 6rem) clamp(2rem, 6vw, 6rem);
-  background: #fff;
-}
-.login-waves {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
+  gap: 4vw;
+  padding: 3rem 6vw;
   background:
-    radial-gradient(ellipse 15rem 9.5rem at 104% -5%, var(--login-orange-dark) 58%, transparent 59%),
-    radial-gradient(ellipse 19rem 11rem at 106% -5%, var(--login-orange) 60%, transparent 61%),
-    radial-gradient(ellipse 22rem 13rem at 108% -6%, var(--login-orange-light) 64%, transparent 65%),
-    radial-gradient(ellipse 22rem 8rem at -9% 108%, var(--login-orange-dark) 65%, transparent 66%),
-    radial-gradient(ellipse 30rem 9.5rem at -2% 109%, var(--login-orange) 66%, transparent 67%),
-    radial-gradient(ellipse 40rem 10rem at 22% 110%, var(--login-orange-light) 70%, transparent 71%);
+    radial-gradient(ellipse at 32% 48%, #08416980, transparent 54%),
+    radial-gradient(ellipse at 100% 100%, #f67b2014, transparent 40%),
+    radial-gradient(#86dfff20 .8px, transparent 1px) 0 0 / 26px 26px,
+    #040e1c;
 }
-.login-content { display: grid; gap: 1.6rem; width: min(100%, 27rem); }
-.login-content .brand {
-  width: min(100%, 15rem);
-  padding: .65rem .85rem;
-  border-radius: .65rem;
-  background: var(--navy);
+.login-art { position: relative; }
+.login-art canvas { display: block; width: 100%; height: auto; }
+.login-art button {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  background: #0c2135;
+  border: 1px solid #355269;
+  border-radius: 50%;
+  color: #a5eaff;
 }
-.login-content header { display: grid; gap: .65rem; }
-.login-content h1 { font-size: clamp(2rem, 3.1vw, 3.05rem); letter-spacing: -.048em; }
-.login-content header p { color: var(--login-muted); line-height: 1.6; }
+.login-art button:hover { border-color: currentColor; }
+.login-art svg { width: 1rem; fill: currentColor; }
+.login-panel {
+  padding: clamp(1.5rem, 3.5vw, 3.25rem);
+  border: 1px solid transparent;
+  border-radius: 1.7rem;
+  background: linear-gradient(140deg, #11283c, #091727 68%) padding-box,
+    linear-gradient(135deg, #63daff99, #20384d 40%, #304356 80%, #ffa56270) border-box;
+  box-shadow: 0 2rem 6rem #0005;
+  animation: portal-enter .65s ease-out;
+}
+@keyframes portal-enter { from { opacity: 0; transform: translateY(16px); } }
+.login-content { display: grid; gap: 1.75rem; }
+.login-content .brand { width: 10rem; }
+.login-content h1 { font-size: clamp(2rem, 3vw, 2.65rem); }
+.login-content header p { margin-top: .6rem; color: var(--login-muted); }
 .login-content form { display: grid; gap: .5rem; }
 .login-content label:not(:first-child) { margin-top: .6rem; }
 .login-input {
@@ -108,17 +61,17 @@
   padding-inline: .9rem;
   border: 1px solid var(--login-border);
   border-radius: .7rem;
-  background: #fff;
+  background: #061423; transition: border-color .2s, box-shadow .2s;
   color: var(--login-muted);
   box-shadow: 0 1px 2px #2021240c;
 }
-.login-input:focus-within { border-color: var(--login-orange-dark); box-shadow: 0 0 0 3px #f9731624; }
+.login-input:focus-within { border-color: var(--login-orange-dark); box-shadow: 0 0 0 3px #67eaff20; }
 .login-input input { flex: 1; width: 100%; padding: .7rem 0; border: 0; background: transparent; color: var(--login-text); outline: none; }
 .login-input input::placeholder { color: var(--login-muted); }
 .login-input svg { flex: 0 0 1.2rem; width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 .login-password-toggle, .login-forgot { border: 0; background: transparent; }
 .login-password-toggle { display: grid; place-items: center; margin-inline-end: -.45rem; padding: .55rem; color: inherit; border-radius: .35rem; }
-.login-forgot { justify-self: end; padding: .45rem 0; color: #a83e09; font-size: .85rem; font-weight: 700; }
+.login-forgot { justify-self: end; padding: .45rem 0; color: #82eaff; font-size: .85rem; font-weight: 700; }
 .login-forgot:hover { text-decoration: underline; }
 .login button:focus-visible { outline-color: var(--login-orange-dark); }
 .login-submit {
@@ -142,17 +95,22 @@
 .login-content .error, .login-notice { margin: 0; font-size: .875rem; }
 .login-notice { padding: .65rem .8rem; border-radius: .5rem; background: var(--login-orange-light); }
 
-@media (min-width: 48rem) and (max-width: 64rem) {
-  .login { grid-template-columns: minmax(0, 43fr) minmax(0, 57fr); }
-}
-@media (max-width: 47.999rem) {
-  .login { grid-template-columns: minmax(0, 1fr); }
-  .login-illustrations { display: none; }
-  .login-panel { padding: clamp(2rem, 8vh, 4.5rem) clamp(1rem, 7vw, 2.5rem); }
-  .login-waves { opacity: .55; }
+
+.login-submit > span[aria-hidden] { font-size: 1.35rem; transition: transform .2s; }
+.login-submit:hover > span[aria-hidden] { transform: translateX(.3rem); }
+.login-content .error { color: #ffb2ad; background: #411e29; }
+@media (max-width: 48rem) {
+  .login { grid-template-columns: minmax(0, 28rem); gap: 0; padding: 1rem; }
+  .login-art { width: min(100%, 13rem, 25dvh); justify-self: center; }
+  .login-art button { left: -2rem; bottom: 1rem; }
+  .login-content { gap: 1.15rem; }
+  .login-content .brand { width: 8rem; }
+  .login-panel { padding: clamp(1rem, 6vw, 1.75rem); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .login-slide, .login-submit { transition: none; }
-  .login-spinner { animation: none; }
-  .login-slide-pause { display: none; }
+  .login-art button { display: none; }
+  .login-panel, .login-spinner { animation: none; }
+  .login-input, .login-submit, .login-submit > span[aria-hidden] { transition: none; }
+  .login-submit:hover > span[aria-hidden] { transform: none; }
 }
+

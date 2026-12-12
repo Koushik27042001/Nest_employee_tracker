@@ -100,12 +100,12 @@ function SignIn({ onLogin }: { onLogin: (employee: Employee) => void }) {
   return <main className="login">
     <LoginIllustrations />
     <section className="login-panel" aria-labelledby="login-title">
-      <div className="login-waves" aria-hidden="true" />
+
       <div className="login-content">
         <Brand />
         <header>
-          <h1 id="login-title">CRM &amp; HRMS Portal</h1>
-          <p>Manage Customers, People and Operations in One Place.</p>
+          <h1 id="login-title">Welcome back</h1>
+          <p>Sign in to your CRM &amp; HRMS portal.</p>
         </header>
         <form onSubmit={signIn} aria-busy={pending !== null}>
           <label htmlFor="login-identifier">Employee ID or official email</label>
@@ -133,7 +133,7 @@ function SignIn({ onLogin }: { onLogin: (employee: Employee) => void }) {
           {notice && <p className="login-notice" role="status">{notice}</p>}
           <button className="login-submit" disabled={pending !== null}>
             {pending === "sign-in" && <span className="login-spinner" aria-hidden="true" />}
-            {pending === "sign-in" ? <span className="nest-signing">Signing in…</span> : "Sign in"}
+            {pending === "sign-in" ? <span className="nest-signing">Signing in…</span> : <>Sign in<span aria-hidden="true">→</span></>}
           </button>
         </form>
       </div>

@@ -8,7 +8,7 @@ test("employee restores attendance and manages a private profile", async ({ page
 
   async function signIn() {
     await page.getByLabel("Employee ID or official email").fill(email!);
-    await page.getByLabel("Password").fill(password!);
+    await page.getByLabel("Password", { exact: true }).fill(password!);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(page.getByRole("heading", { name: /^Welcome,/u })).toBeVisible();
   }
