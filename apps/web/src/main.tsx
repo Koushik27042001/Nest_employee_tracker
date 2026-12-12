@@ -133,7 +133,7 @@ function SignIn({ onLogin }: { onLogin: (employee: Employee) => void }) {
           {notice && <p className="login-notice" role="status">{notice}</p>}
           <button className="login-submit" disabled={pending !== null}>
             {pending === "sign-in" && <span className="login-spinner" aria-hidden="true" />}
-            {pending === "sign-in" ? "Signing in…" : "Sign in"}
+            {pending === "sign-in" ? <span className="nest-signing">Signing in…</span> : "Sign in"}
           </button>
         </form>
       </div>
@@ -151,6 +151,8 @@ const icons: Record<(typeof pages)[number], ReactNode> = {
   "Support tickets": <path d="M4 5h16v11H9l-5 4V5zm4 4h8m-8 3h5" />,
 };
 type WorkspaceProps = {
+  attendanceOnly?: boolean;
+  onManagement?: () => void;
   employee: Employee;
   onLogout: () => void;
   onProfileUpdate: (employee: Employee) => void;
@@ -202,7 +204,7 @@ function Confirmation({ title, children, onCancel }: { title: string; children: 
   </dialog>;
 }
 
-function Workspace({ employee, onLogout, onProfileUpdate }: WorkspaceProps) {
+function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfileUpdate }: WorkspaceProps) {
   const [page, setPage] = useState<(typeof pages)[number]>("Overview");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [localTime, setLocalTime] = useState(Date.now);
@@ -292,10 +294,63 @@ function Workspace({ employee, onLogout, onProfileUpdate }: WorkspaceProps) {
     });
   }
 
+  const attendanceCard = (
+    <section className="panel attendance">
+      <div className="section-heading"><h2>{attendanceOnly ? "My attendance today" : "Today's attendance"}</h2>{snapshot && <Status record={record} />}</div>
+      <p className="card-label">Net working time</p>
+      <strong className="timer">{snapshot ? clock(summary.net) : "—"}</strong>
+      <p className="muted">{!snapshot ? (error ? "Attendance could not be loaded." : "Loading attendance…") : record
+        ? `Checked in at ${formatTimestamp(record.checkedInAt)}${record.checkedOutAt ? ` · Checked out at ${formatTimestamp(record.checkedOutAt)}` : ""}`
+        : "Start attendance when your shift begins."}</p>
+      <div className="actions">
+        {!snapshot && error && <button className="secondary" disabled={busy} onClick={() => {
+          setError("");
+          void refresh();
+        }}>Retry attendance</button>}
+        {snapshot && !record && <button className="primary" disabled={busy}
+          onClick={() => void submit("/attendance/check-in")}>Check in</button>}
+        {record?.status === "working" && <>
+          <label className="break-picker">Break category
+            <select value={category} onChange={(event) => setCategory(event.target.value)}>
+              {categories.map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </label>
+          <button className="primary" disabled={busy}
+            onClick={() => void submit("/breaks/start", { category })}>Start break</button>
+        </>}
+        {currentBreak && <button className="primary" disabled={busy}
+          onClick={() => void submit("/breaks/end")}>End break</button>}
+        {active && <button className="secondary" disabled={busy} onClick={() => {
+          if (currentBreak) setConfirmation("checkout");
+          else void submit("/attendance/check-out");
+        }}>Check out</button>}
+      </div>
+    </section>
+  );
+  const dialog = confirmation && <Confirmation title={confirmation === "checkout" ? "Check out and end break?" : "Confirm sign-out"}
+      onCancel={() => setConfirmation(null)}>
+      <p>{confirmation === "checkout" ? "Your current break will end when you check out."
+        : active ? "Your attendance will stay active unless you choose to check out." : "Your session will end."}</p>
+      <div className="actions">
+        <button className="secondary" onClick={() => setConfirmation(null)}>Cancel</button>
+        {confirmation !== "checkout" && <button className="secondary" onClick={() => confirm(false)}>Sign out</button>}
+        {(active || confirmation === "checkout") && <button className="primary" onClick={() => confirm(true)}>
+          {confirmation === "checkout" ? "Check out" : "Check out and sign out"}
+        </button>}
+      </div>
+    </Confirmation>;
+  if (attendanceOnly) return <>
+    {error && <p className="error" role="alert">{error}</p>}
+    {attendanceCard}
+    {dialog}
+  </>;
+
   return <div className="workspace">
     <aside className="sidebar">
       <Brand />
-      <nav aria-label="Workspace navigation">{pages.filter((item) => {
+      <nav aria-label="Workspace navigation">
+        {onManagement && <button onClick={onManagement}>Management dashboard</button>}
+        {pages.filter((item) => {
         if (item === "Leave requests") return can(employee, "leave.create") || can(employee, "leave.view");
         if (item === "Support tickets") return can(employee, "ticket.create") || can(employee, "ticket.view");
         return true;
@@ -324,37 +379,7 @@ function Workspace({ employee, onLogout, onProfileUpdate }: WorkspaceProps) {
         {error && <p className="error" role="alert">{error}</p>}
         {page === "Overview" && <>
           <div className="overview-grid">
-            <section className="panel attendance">
-              <div className="section-heading"><h2>Today's attendance</h2>{snapshot && <Status record={record} />}</div>
-              <p className="card-label">Net working time</p>
-              <strong className="timer">{snapshot ? clock(summary.net) : "—"}</strong>
-              <p className="muted">{!snapshot ? (error ? "Attendance could not be loaded." : "Loading attendance…") : record
-                ? `Checked in at ${formatTimestamp(record.checkedInAt)}${record.checkedOutAt ? ` · Checked out at ${formatTimestamp(record.checkedOutAt)}` : ""}`
-                : "Start attendance when your shift begins."}</p>
-              <div className="actions">
-                {!snapshot && error && <button className="secondary" disabled={busy} onClick={() => {
-                  setError("");
-                  void refresh();
-                }}>Retry attendance</button>}
-                {snapshot && !record && <button className="primary" disabled={busy}
-                  onClick={() => void submit("/attendance/check-in")}>Check in</button>}
-                {record?.status === "working" && <>
-                  <label className="break-picker">Break category
-                    <select value={category} onChange={(event) => setCategory(event.target.value)}>
-                      {categories.map((item) => <option key={item}>{item}</option>)}
-                    </select>
-                  </label>
-                  <button className="primary" disabled={busy}
-                    onClick={() => void submit("/breaks/start", { category })}>Start break</button>
-                </>}
-                {currentBreak && <button className="primary" disabled={busy}
-                  onClick={() => void submit("/breaks/end")}>End break</button>}
-                {active && <button className="secondary" disabled={busy} onClick={() => {
-                  if (currentBreak) setConfirmation("checkout");
-                  else void submit("/attendance/check-out");
-                }}>Check out</button>}
-              </div>
-            </section>
+            {attendanceCard}
             <section className="panel shift">
               <h2>Assigned shift</h2><strong>{employee.shift.name}</strong>
               <p className="shift-hours">{employee.shift.start}–{employee.shift.end} IST</p>
@@ -381,18 +406,7 @@ function Workspace({ employee, onLogout, onProfileUpdate }: WorkspaceProps) {
           }} />}
       </main>
     </div>
-    {confirmation && <Confirmation title={confirmation === "checkout" ? "Check out and end break?" : "Confirm sign-out"}
-      onCancel={() => setConfirmation(null)}>
-      <p>{confirmation === "checkout" ? "Your current break will end when you check out."
-        : active ? "Your attendance will stay active unless you choose to check out." : "Your session will end."}</p>
-      <div className="actions">
-        <button className="secondary" onClick={() => setConfirmation(null)}>Cancel</button>
-        {confirmation !== "checkout" && <button className="secondary" onClick={() => confirm(false)}>Sign out</button>}
-        {(active || confirmation === "checkout") && <button className="primary" onClick={() => confirm(true)}>
-          {confirmation === "checkout" ? "Check out" : "Check out and sign out"}
-        </button>}
-      </div>
-    </Confirmation>}
+    {dialog}
   </div>;
 }
 
@@ -400,7 +414,8 @@ function App() {
   const [employee, setEmployee] = useState<Employee | null>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const logout = useCallback(() => setEmployee(null), []);
+  const [personal, setPersonal] = useState(false);
+  const logout = useCallback(() => { setPersonal(false); setEmployee(null); }, []);
 
   useEffect(() => {
     let current = true;
@@ -419,12 +434,14 @@ function App() {
     return () => { current = false; };
   }, [attempt]);
 
+  // An empty root keeps the startup indicator in index.html visible.
+  if (employee === undefined && !error) return null;
   if (employee === undefined) return <main className="loading">
     <Brand />
-    {error ? <><p role="alert">{error}</p><button className="secondary" onClick={() => {
+    <p role="alert">{error}</p><button className="secondary" onClick={() => {
       setError("");
       setAttempt((value) => value + 1);
-    }}>Try again</button></> : <p role="status">Loading workspace…</p>}
+    }}>Try again</button>
   </main>;
   if (!employee) return <SignIn onLogin={setEmployee} />;
 
@@ -435,7 +452,9 @@ function App() {
       : current);
   }
   const props = { employee, onLogout: logout, onProfileUpdate: updateProfile };
-  return management ? <Management {...props} /> : <Workspace {...props} />;
+  return management && !personal
+    ? <Management {...props} attendance={<Workspace {...props} attendanceOnly />} onPersonal={() => setPersonal(true)} />
+    : <Workspace {...props} onManagement={management ? () => setPersonal(false) : undefined} />;
 }
 
 const root = document.getElementById("root");

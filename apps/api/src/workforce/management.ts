@@ -1,9 +1,9 @@
 import type { RequestHandler, Router } from "express";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import bcrypt from "bcrypt";
 import { model, Schema } from "mongoose";
 import { z } from "zod";
-import { Attendance, Employee } from "./models.ts";
+import { Attendance, AuditLog, Employee } from "./models.ts";
 
 const scopes = ["self", "team", "department", "project", "organization"] as const;
 const permissionActions = {
@@ -109,12 +109,15 @@ export async function workforceAccess(employee: InstanceType<typeof Employee>) {
   const customRole = template ? null : await WorkforceRole.findOne({ key }).lean();
   const role = template ?? customRole;
   const active = !customRole || customRole.status === "active";
+  const granted = new Set<string>(active ? customRole?.permissions ?? permissions[key as keyof typeof permissions] ?? [] : []);
+  if (active && role?.category === "management") granted.add("leave.create");
   return {
+    personalAttendance: active && (role?.category === "management" || role?.scope === "self"),
     roleKey: role?.key ?? "calling-agent",
     roleName: role?.name ?? "Calling Agent",
     roleCategory: role?.category ?? "agent",
     scope: role?.scope ?? "self",
-    permissions: active ? [...(customRole?.permissions ?? permissions[key as keyof typeof permissions] ?? [])] : [],
+    permissions: [...granted],
   };
 }
 
@@ -174,14 +177,42 @@ export async function assignableRole(key: string) {
   return WorkforceRole.findOne({ key, status: "active" }).lean();
 }
 
-export async function provisionEmployee(account: Omit<z.infer<typeof employeeAccountInput>, "roleKey">, roleKey: string) {
-  const password = randomBytes(24).toString("base64url");
+// A per-account nonce is removed atomically with any replacement of the bcrypt hash.
+function initialPassword(secret: string, employeeId: string, nonce: string) {
+  return createHmac("sha256", secret).update(JSON.stringify(["nest.initial-password.v1", employeeId, nonce])).digest("base64url");
+}
+
+export async function provisionEmployee(account: Omit<z.infer<typeof employeeAccountInput>, "roleKey">, roleKey: string, secret?: string) {
+  const initialPasswordNonce = secret ? randomBytes(32).toString("hex") : undefined;
+  const password = secret && initialPasswordNonce
+    ? initialPassword(secret, account.employeeId, initialPasswordNonce)
+    : randomBytes(24).toString("base64url");
   const passwordHash = await bcrypt.hash(password, 12);
-  const employee = await Employee.create({ ...account, passwordHash, workforceRole: roleKey });
+  const employee = await Employee.create({ ...account, passwordHash, initialPasswordNonce, workforceRole: roleKey });
   return { employeeId: employee.employeeId, email: employee.email, password };
 }
 
-export function mountManagementRoutes(router: Router) {
+export function mountManagementRoutes(router: Router, secret?: string) {
+  const pending = { active: true, role: "employee" as const, initialPasswordNonce: { $exists: true } };
+  router.get("/admin/initial-password/:id", requireSuperAdmin, async (request, response) => {
+    const employeeId = String(request.params.id).trim().toUpperCase();
+    const available = Boolean(secret && await Employee.exists({ ...pending, employeeId }));
+    response.json({ data: { available } });
+  });
+  router.post("/admin/initial-password/:id", requireSuperAdmin, async (request, response) => {
+    const employeeId = String(request.params.id).trim().toUpperCase();
+    const employee = await Employee.findOne({ ...pending, employeeId }).select("+initialPasswordNonce +passwordHash");
+    const nonce = employee?.initialPasswordNonce;
+    const unavailable = { error: { code: "UNAVAILABLE", message: "No initial password is available for this employee ID." } };
+    if (!employee || !secret || !nonce) return response.status(404).json(unavailable);
+    const password = initialPassword(secret, employeeId, nonce);
+    if (!await bcrypt.compare(password, employee.passwordHash)) return response.status(404).json(unavailable);
+    await AuditLog.create({ actorId: response.locals.employee.employeeId, action: "employee.initial-password.view",
+      resourceType: "employee", resourceId: employeeId });
+    if (!await Employee.exists({ ...pending, _id: employee._id, initialPasswordNonce: nonce }))
+      return response.status(404).json(unavailable);
+    response.json({ data: { employeeId, email: employee.email, password } });
+  });
   router.get("/management/workforce", requirePermission("employee.view"), async (request, response) => {
     const actor: InstanceType<typeof Employee> = response.locals.employee;
     const { scope }: WorkforceAccess = response.locals.workforceAccess;
@@ -302,7 +333,16 @@ export function mountManagementRoutes(router: Router) {
       response.status(409).json({ error: { code: "ROLE_EXISTS", message: "A role with that name already exists." } });
     }
   });
-  router.post("/admin/employees", requireSuperAdmin, async (request, response) => {
+  router.get("/admin/account-roles", requirePermission("employee.create"), async (_request, response) => {
+    const access: WorkforceAccess = response.locals.workforceAccess;
+    if (access.scope !== "organization" || !access.permissions.includes("employee.assign")) return response.sendStatus(403);
+    const custom = await WorkforceRole.find({ status: "active" }).sort({ name: 1 }).lean();
+    const builtIn = templates.map(role => ({ ...role, status: "active", permissions: [...permissions[role.key]] }));
+    const roles = [...builtIn, ...custom].filter(role =>
+      role.key !== "super-admin" && mayDelegateRole(access, role));
+    response.json({ data: roles.map(({ key, category, name, status }) => ({ key, category, name, status })) });
+  });
+  router.post("/admin/employees", requirePermission("employee.create"), async (request, response) => {
     const input = employeeAccountInput.safeParse(request.body);
     if (!input.success) {
       return response.status(400).json({ error: { code: "INVALID_ACCOUNT", message: "Enter a valid employee ID, name, email, department, team, and shift with different start and end times." } });
@@ -312,8 +352,13 @@ export function mountManagementRoutes(router: Router) {
     if (!role) {
       return response.status(400).json({ error: { code: "INVALID_ROLE", message: "Choose an active employee role." } });
     }
+    const access: WorkforceAccess = response.locals.workforceAccess;
+    if (response.locals.employee.role !== "super-admin" && (access.scope !== "organization" ||
+        !access.permissions.includes("employee.assign") || !mayDelegateRole(access, role))) {
+      return response.status(403).json({ error: { code: "FORBIDDEN", message: "You cannot issue credentials for this role." } });
+    }
     try {
-      const credentials = await provisionEmployee(account, roleKey);
+      const credentials = await provisionEmployee(account, roleKey, response.locals.employee.role === "super-admin" ? secret : undefined);
       return response.status(201).json({ data: { ...credentials, roleName: role.name } });
     } catch (error) {
       if (!isDuplicate(error)) throw error;

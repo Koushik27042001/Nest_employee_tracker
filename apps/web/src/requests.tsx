@@ -26,6 +26,7 @@ export function Requests({ page, employee }: { page: RequestPage; employee: Empl
   const base = leave ? "/leaves" : "/tickets";
   const canCreate = can(employee, leave ? "leave.create" : "ticket.create");
   const canReviewLeave = leave && can(employee, "leave.view") && employee.scope !== "self";
+  const [mine, setMine] = useState(false);
   const [records, setRecords] = useState<RecordSummary[] | null>(null);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -34,13 +35,13 @@ export function Requests({ page, employee }: { page: RequestPage; employee: Empl
 
   useEffect(() => {
     let current = true;
-    api<RecordSummary[]>(leave && !canReviewLeave ? "/leaves/me" : base).then((result) => {
+    api<RecordSummary[]>(leave && (!canReviewLeave || mine) ? "/leaves/me" : base).then((result) => {
       if (current) setRecords(result);
     }).catch((failure: unknown) => {
       if (current) setError(message(failure));
     });
     return () => { current = false; };
-  }, [base, canReviewLeave, leave, revision]);
+  }, [base, canReviewLeave, leave, mine, revision]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -122,7 +123,10 @@ export function Requests({ page, employee }: { page: RequestPage; employee: Empl
       </form>
     </section>}
     <section className="panel">
-      <h2>{leave && !canReviewLeave ? "My leave requests" : page}</h2>
+      <h2>{leave && (!canReviewLeave || mine) ? "My leave requests" : page}</h2>
+      {canReviewLeave && <button className="secondary" onClick={() => { setRecords(null); setMine(!mine); }}>
+        {mine ? "View team requests" : "View my leave requests"}
+      </button>}
       {!records && !error && <p className="muted">Loading…</p>}
       {records?.length === 0 && <p className="muted">{leave ? "No leave requests yet." : "No support tickets yet."}</p>}
       <div className="requests-list">

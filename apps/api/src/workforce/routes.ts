@@ -100,7 +100,7 @@ export function workforceRoutes(options: {
     const digest = createHash("sha256").update(input.data.token).digest("hex");
     const token = await PasswordResetToken.findOne({ digest, usedAt: null, expiresAt: { $gt: new Date() } });
     if (!token) return response.status(400).json({ error: { code: "INVALID_OR_EXPIRED_TOKEN", message: "The reset link is invalid or expired." } });
-    await Employee.updateOne({ _id: token.employee }, { $set: { passwordHash: await bcrypt.hash(input.data.newPassword, 12) }, $inc: { authVersion: 1 } });
+    await Employee.updateOne({ _id: token.employee }, { $set: { passwordHash: await bcrypt.hash(input.data.newPassword, 12) }, $unset: { initialPasswordNonce: 1 }, $inc: { authVersion: 1 } });
     await PasswordResetToken.updateOne({ _id: token._id, usedAt: null }, { $set: { usedAt: new Date() } });
     response.sendStatus(204);
   });
@@ -118,7 +118,7 @@ export function workforceRoutes(options: {
     if (!token) return response.status(400).json({ error: { code: "INVALID_OR_EXPIRED_TOKEN", message: "The activation link is invalid or expired." } });
     const result = await Employee.updateOne(
       { _id: token.employee, active: false, activationRequired: true, role: { $ne: "super-admin" } },
-      { $set: { passwordHash: await bcrypt.hash(input.data.password, 12), active: true, activationRequired: false }, $inc: { authVersion: 1 } },
+      { $set: { passwordHash: await bcrypt.hash(input.data.password, 12), active: true, activationRequired: false }, $unset: { initialPasswordNonce: 1 }, $inc: { authVersion: 1 } },
     );
     if (!result.modifiedCount) return response.status(400).json({ error: { code: "INVALID_OR_EXPIRED_TOKEN", message: "The activation link is invalid or expired." } });
     response.sendStatus(204);
@@ -213,7 +213,8 @@ export function workforceRoutes(options: {
   });
   router.get("/website/my-reviews", myReviews);
   router.use("/website/admin", adminRoutes(workforceAccess));
-  mountManagementRoutes(router);
+  const initialSecret = process.env.INITIAL_PASSWORD_SECRET || options.secret;
+  mountManagementRoutes(router, initialSecret);
   mountProfileRoutes(router, options.cloudinary);
   const passwordLimit = sharedRateLimit("password-change", 8, 15 * 60_000, "Too many password change attempts. Try again later.", {
     keyGenerator: employeeRateLimitKey,
@@ -234,7 +235,7 @@ export function workforceRoutes(options: {
       return response.status(400).json({ error: { code: "INVALID_PASSWORD", message: "The current password is incorrect." } });
     }
     const replacement = await bcrypt.hash(input.data.newPassword, 12);
-    const updated = await Employee.updateOne(filter, { $set: { passwordHash: replacement }, $inc: { authVersion: 1 } });
+    const updated = await Employee.updateOne(filter, { $set: { passwordHash: replacement }, $unset: { initialPasswordNonce: 1 }, $inc: { authVersion: 1 } });
     if (!updated.modifiedCount) return response.status(unauthorized.status).json(unauthorized.body);
     response.clearCookie(jwtCookie, cookie).clearCookie(csrfCookie, cookie).sendStatus(204);
   });
@@ -243,10 +244,10 @@ export function workforceRoutes(options: {
     await Employee.updateOne({ _id: claims.sub, authVersion: claims.version }, { $inc: { authVersion: 1 } });
     response.clearCookie(jwtCookie, cookie).clearCookie(csrfCookie, cookie).sendStatus(204);
   });
-  mountExtendedRoutes(router, options.cloudinary);
+  mountExtendedRoutes(router, options.cloudinary, initialSecret);
   router.use(["/attendance", "/breaks"], async (_request, response, next) => {
     const access = await workforceAccess(response.locals.employee);
-    if (access.scope === "self") return next();
+    if (access.personalAttendance) return next();
     response.status(403).json({ error: { code: "FORBIDDEN", message: "Personal attendance is available in employee self-service." } });
   });
   router.get(["/attendance/current", "/attendance/overview"], async (request, response) => {

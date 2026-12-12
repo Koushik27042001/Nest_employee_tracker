@@ -5,6 +5,7 @@ const employeeSchema = new Schema({
   employeeId: { type: String, required: true, unique: true },
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true },
+  initialPasswordNonce: { type: String, select: false },
   passwordHash: { type: String, required: true, select: false },
   role: { type: String, enum: ["employee", "super-admin"], default: "employee", immutable: true },
   workforceRole: { type: String },

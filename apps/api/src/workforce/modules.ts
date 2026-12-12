@@ -60,7 +60,7 @@ async function ticketVisibility(actor: InstanceType<typeof Employee>, permission
   ] };
 }
 
-export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary) {
+export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, initialSecret?: string) {
   router.post("/auth/forgot-password", async (request, response) => {
     const input = z.object({ identifier: z.string().trim().min(1).max(254) }).strict().safeParse(request.body);
     if (input.success) {
@@ -92,7 +92,7 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary) {
     const token = await PasswordResetToken.findOne({ digest, usedAt: null, expiresAt: { $gt: now } });
     if (!token) return response.status(400).json({ error: { code: "INVALID_OR_EXPIRED_TOKEN", message: "The reset link is invalid or expired." } });
     const passwordHash = await bcrypt.hash(input.data.newPassword, 12);
-    await Employee.updateOne({ _id: token.employee }, { $set: { passwordHash }, $inc: { authVersion: 1 } });
+    await Employee.updateOne({ _id: token.employee }, { $set: { passwordHash }, $unset: { initialPasswordNonce: 1 }, $inc: { authVersion: 1 } });
     await PasswordResetToken.updateOne({ _id: token._id, usedAt: null }, { $set: { usedAt: now } });
     response.sendStatus(204);
   });
@@ -172,7 +172,7 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary) {
     try {
       const credentials = await provisionEmployee({
         ...account, shift: { name: "General shift", start: "09:00", end: "18:00" },
-      }, workforceRole);
+      }, workforceRole, actor.role === "super-admin" ? initialSecret : undefined);
       audit(request, "employee.create", "employee", credentials.employeeId);
       response.status(201).json({ data: { ...account, ...credentials, workforceRole, roleName: role.name, active: true, activationRequired: false } });
     } catch (error) {
@@ -368,7 +368,8 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary) {
     }
     const owners = await visibleOwners(actor, "leave.approve");
     const status = decision === "approve" ? "approved" : decision === "reject" ? "rejected" : "cancelled";
-    const row = await LeaveRequest.findOneAndUpdate({ _id: request.params.leaveId, status: "pending", ...(owners.$in ? { employee: owners } : {}) }, {
+    const row = await LeaveRequest.findOneAndUpdate({ _id: request.params.leaveId, status: "pending",
+      employee: { ...(owners.$in ? owners : {}), $ne: actor._id } }, {
       $set: { status },
       $push: { history: { action: decision, actor: response.locals.employee._id, note: input.data.note } },
     }, { new: true });

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { api, ApiError, message } from "./api";
 import type { Employee } from "./api";
 import { EmployeeProfile } from "./employee-profile";
@@ -8,7 +8,7 @@ import type { RequestPage } from "./requests";
 
 import { Website } from "./website";
 
-type Page = "Website Management" | "Workforce" | "Roles" | "My profile" | RequestPage;
+type Page = "Initial passwords" | "Employee accounts" | "Website Management" | "Workforce" | "Roles" | "My profile" | RequestPage;
 type PermissionGroup = { module: string; actions: string[] };
 type Role = {
   key: string; name: string; description: string; category: string; scope: string;
@@ -134,7 +134,9 @@ function PermissionMatrix({ groups, selected, onChange }: {
   </fieldset>;
 }
 
-export function Management({ employee, onLogout, onProfileUpdate }: {
+export function Management({ employee, onLogout, onProfileUpdate, onPersonal, attendance }: {
+  attendance: ReactNode;
+  onPersonal: () => void;
   employee: Employee;
   onLogout: () => void;
   onProfileUpdate: (employee: Employee) => void;
@@ -142,8 +144,12 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
   const isSuperAdmin = employee.role === "super-admin";
   const canViewWorkforce = employee.permissions?.includes("attendance.view") ?? isSuperAdmin;
   const canManageRoles = employee.permissions?.includes("role.manage") ?? isSuperAdmin;
+  const canProvision = isSuperAdmin || (employee.scope === "organization" &&
+    can(employee, "employee.create") && can(employee, "employee.assign"));
   const pages: Page[] = [
     ...(canViewWorkforce ? ["Workforce" as const] : []),
+    ...(canProvision && !isSuperAdmin ? ["Employee accounts" as const] : []),
+    ...(isSuperAdmin ? ["Initial passwords" as const] : []),
     ...(canManageRoles ? ["Roles" as const] : []),
     ...(can(employee, "leave.create") || can(employee, "leave.view") ? ["Leave requests" as const] : []),
     ...(can(employee, "ticket.create") || can(employee, "ticket.view") ? ["Support tickets" as const] : []),
@@ -175,6 +181,7 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
   const submitting = useRef(false);
   const [accountRole, setAccountRole] = useState("");
   const [credentials, setCredentials] = useState<Credentials | null>(null);
+  const clearCredentials = useCallback(() => setCredentials(null), []);
 
   useEffect(() => {
     let active = true;
@@ -193,6 +200,11 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
         if (active) setRoster(data);
       }).catch(fail);
     }
+    if (page === "Employee accounts" && canProvision) {
+      void api<Role[]>("/admin/account-roles").then(data => {
+        if (active) setRoles(data);
+      }).catch(fail);
+    }
     if (canManageRoles && page === "Roles") {
       void Promise.all([
         api<Role[]>("/admin/roles"),
@@ -204,7 +216,7 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
       }).catch(fail);
     }
     return () => { active = false; };
-  }, [page, canManageRoles, appliedDate, appliedStatus, appliedDepartment, appliedTeam, appliedEmployeeId, rosterPage, revision, onLogout]);
+  }, [page, canProvision, canManageRoles, appliedDate, appliedStatus, appliedDepartment, appliedTeam, appliedEmployeeId, rosterPage, revision, onLogout]);
 
   async function submit<T>(
     path: string, body: object, method: string, success: string, form?: HTMLFormElement, afterSuccess?: (result: T) => void,
@@ -277,10 +289,12 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
   return <div className="workspace">
     <aside className="sidebar">
       <div className="brand"><img src={`${import.meta.env.BASE_URL}NEST_India_Logo.svg`} width={1454} height={465} alt="NEST India" /></div>
-      <nav aria-label="Management navigation">{pages.map((item) =>
+      <nav aria-label="Management navigation">
+        <button disabled={busy} onClick={onPersonal}>My attendance</button>
+        {pages.map((item) =>
         <button key={item} className={page === item ? "selected" : ""} aria-current={page === item ? "page" : undefined}
           disabled={busy}
-          onClick={() => { setPage(item); setError(""); setNotice(""); if (item !== "Roles") setCredentials(null); }}>{item}</button>)}</nav>
+          onClick={() => { setPage(item); setAccountRole(""); if (page !== item) setRoles(null); setError(""); setNotice(""); if (page !== item) setCredentials(null); }}>{item}</button>)}</nav>
       <div className="sidebar-foot"><div><strong>{employee.name}</strong><small>{employee.roleName ?? "Super Admin"}</small></div></div>
     </aside>
     <div className="content">
@@ -291,6 +305,8 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
         <div className="page-title"><h1>{page}</h1></div>
         {error && <p className="error" role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
+        {page === pages[0] && <div style={{ marginBottom: "1rem" }}>{attendance}</div>}
+        {page === "Initial passwords" && isSuperAdmin && <InitialPasswords />}
         {page === "Website Management" && <Website />}
         {page === "Workforce" && <section className="panel">
           <div className="section-heading"><h2>Organization attendance</h2>
@@ -329,7 +345,8 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
               <button className="secondary" disabled={!roster.hasNext} onClick={() => setRosterPage(rosterPage + 1)}>Next</button>
             </div></>}
         </section>}
-        {page === "Roles" && canManageRoles && <>
+        {((page === "Roles" && canManageRoles) || (page === "Employee accounts" && canProvision)) && <>
+          {page === "Roles" &&
           <section className="panel">
             <h2>Role directory</h2>
             {roles === null
@@ -338,7 +355,9 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
                 ? <div className="role-directory">{roles.map((role) => <RoleCard key={role.key} role={role} />)}</div>
                 : <p className="muted">No roles found.</p>}
           </section>
-          {isSuperAdmin && <div className="overview-grid role-management">
+          }
+          {(isSuperAdmin || page === "Employee accounts") && <div className="overview-grid role-management">
+            {isSuperAdmin && <>
             <section className="panel profile role-editor"><form onSubmit={createRole}>
               <h2>Create role</h2>
               <div className="role-fields">
@@ -364,6 +383,7 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
                 .map((role) => <option key={role.key} value={role.key}>{role.name}</option>)}</select></label>
               <button className="primary" disabled={busy}>Assign role</button>
             </form></section>
+            </>}
             <section className="panel profile"><form onSubmit={createAccount}>
               <h2>Create employee account</h2>
               <label><span id="employee-role-label">Employee role</span>
@@ -393,8 +413,8 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
                 <dt>Employee ID</dt><dd>{credentials.employeeId}</dd>
                 <dt>Email</dt><dd>{credentials.email}</dd>
               </dl>
-              <label>Initial password<input value={credentials.password} readOnly autoComplete="off" /></label>
-              <button className="secondary" onClick={() => setCredentials(null)}>Hide credentials</button>
+              {isSuperAdmin && <p>Use Initial passwords to view this again until the employee changes it.</p>}
+              <PasswordDisplay credentials={credentials} monitor={isSuperAdmin} hide={clearCredentials} />
             </section>}
           </div>}
         </>}
@@ -408,4 +428,70 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
       </main>
     </div>
   </div>;
+}
+
+type InitialCredentials = Omit<Credentials, "roleName">;
+
+function PasswordDisplay({ credentials, monitor, hide }: {
+  credentials: InitialCredentials; monitor: boolean; hide: () => void;
+}) {
+  useEffect(() => {
+    if (!monitor) return;
+    let active = true;
+    async function check() {
+      try {
+        const status = await api<{ available: boolean }>("/admin/initial-password/" + encodeURIComponent(credentials.employeeId));
+        if (active && !status.available) hide();
+      } catch {
+        if (active) hide();
+      }
+    }
+    void check();
+    const timer = window.setInterval(check, 5000);
+    window.addEventListener("focus", check);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", check);
+    };
+  }, [credentials, monitor, hide]);
+  return <>
+    <label>Initial password<input value={credentials.password} readOnly autoComplete="off" /></label>
+    <button className="secondary" onClick={hide}>Hide credentials</button>
+  </>;
+}
+
+function InitialPasswords() {
+  const [credentials, setCredentials] = useState<InitialCredentials | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const hide = useCallback(() => setCredentials(null), []);
+  async function lookup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const id = String(new FormData(event.currentTarget).get("employeeId")).trim();
+    setBusy(true);
+    hide();
+    setError("");
+    try {
+      const { token } = await api<{ token: string }>("/auth/csrf-token");
+      setCredentials(await api<InitialCredentials>("/admin/initial-password/" + encodeURIComponent(id), {}, token));
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section className="panel profile">
+    <h2>View a generated password</h2>
+    <p>Available for new accounts created by Super Admin until the employee changes or resets their password. Each lookup is logged.</p>
+    <form onSubmit={lookup}>
+      <label>Employee ID<input required name="employeeId" pattern="[A-Za-z0-9][A-Za-z0-9\\-]{0,79}" disabled={busy} onChange={hide} /></label>
+      <button className="primary" disabled={busy}>Show initial password</button>
+    </form>
+    {error && <p role="alert">{error}</p>}
+    {credentials && <div aria-live="polite">
+      <p>{credentials.employeeId} ? {credentials.email}</p>
+      <PasswordDisplay credentials={credentials} monitor hide={hide} />
+    </div>}
+  </section>;
 }

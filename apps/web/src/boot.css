@@ -1,0 +1,88 @@
+/* Keep the same animation running while React starts and the session loads. */
+#root:not(:empty) + .nest-boot { display: none }
+.nest-boot {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  overflow: hidden;
+  color: #e8f5ff;
+  font: 500 14px/1.5 "Segoe UI", system-ui, sans-serif;
+  background: radial-gradient(ellipse at center, #103044, #071523 55%, #040d18);
+}
+.nest-boot::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(#70dfff0b 1px, transparent 1px), linear-gradient(90deg,#70dfff0b 1px,transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(circle, black, transparent 75%);
+}
+.nest-core {
+  width: min(64vw, 50vh, 268px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  position: relative;
+  background: radial-gradient(circle, #122839 48%, transparent 49%),
+    repeating-conic-gradient(#74e8ff88 0deg 0.45deg,transparent 0.45deg 6deg);
+  border-radius: 50%;
+  box-shadow: 0 0 68px #2bbafa1c;
+}
+.nest-core img { width: 53%; position: relative }
+.nest-core::before, .nest-core::after {
+  content: "";
+  position: absolute;
+  inset: 4%;
+  border-radius: 50%;
+  background: conic-gradient(transparent 5%, #63deff 26%, transparent 26% 50%, #63deff 76%, transparent 76%);
+  mask: radial-gradient(closest-side,transparent 97%, black 98%);
+  animation: nest-orbit 3s linear infinite;
+}
+.nest-core::after {
+  inset: 10%;
+  background: conic-gradient(#ff8d3d, transparent 18% 48%, #ff8d3d 50%, transparent 68%);
+  animation-duration: 2s;
+  animation-direction: reverse;
+}
+.nest-boot strong {
+  margin: 2rem 0 .6rem;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: .32em;
+  padding-left: .32em;
+}
+.nest-boot span { color: #a4c2d5 }
+.nest-boot i {
+  margin-top: 1.25rem;
+  width: min(55vw, 205px);
+  height: 2px;
+  background: #29495b;
+  overflow: hidden;
+}
+.nest-boot i::after {
+  content: "";
+  display: block;
+  width: 50%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, #79e9ff, transparent);
+  animation: nest-scan 1.7s ease-in-out infinite alternate;
+}
+.nest-signing::before {
+  content: "";
+  display: inline-block;
+  margin-right: .6em;
+  width: .9em;
+  height: .9em;
+  vertical-align: -.13em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: nest-orbit .7s linear infinite;
+}
+@keyframes nest-orbit { to { transform: rotate(360deg) } }
+@keyframes nest-scan { to { transform: translateX(100%) } }
+@media (prefers-reduced-motion: reduce) {
+  .nest-core::before, .nest-core::after, .nest-boot i::after, .nest-signing::before { animation: none }
+}

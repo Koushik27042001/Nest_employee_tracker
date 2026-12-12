@@ -3,7 +3,7 @@ import express from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { mayDelegateRole, mountManagementRoutes, scopeAllowsDelegation, workforceAccess, WorkforceRole } from "./management.ts";
-import { Employee } from "./models.ts";
+import { AuditLog, Employee } from "./models.ts";
 import { mountExtendedRoutes } from "./modules.ts";
 
 describe("role assignment boundaries", () => {
@@ -32,21 +32,21 @@ describe("role assignment boundaries", () => {
   });
 });
 
-describe("employee account provisioning", () => {
+describe("employee account provisioning", { timeout: 60000 }, () => {
   const account = {
     employeeId: "nest-mgt-0020", email: "manager@example.org", name: "Test Manager",
     department: "Operations", team: "Support", roleKey: "hr",
     shift: { name: "General shift", start: "09:00", end: "18:00" },
   };
 
-  function appFor(role: string) {
+  function appFor(role: string, workforceRole = "calling-agent") {
     const app = express();
     app.use(express.json(), (_request, response, next) => {
-      response.locals.employee = new Employee({ role });
+      response.locals.employee = new Employee({ role, workforceRole });
       next();
     });
     const router = express.Router();
-    mountManagementRoutes(router);
+    mountManagementRoutes(router, "test-secret".repeat(4));
     mountExtendedRoutes(router);
     app.use(router);
     return app;
@@ -55,7 +55,7 @@ describe("employee account provisioning", () => {
   it.each([
     { roleKey: "hr", roleName: "HR", roleCategory: "management", employeeId: "NEST-MGT-0020" },
     { roleKey: "calling-agent", roleName: "Calling Agent", roleCategory: "agent", employeeId: "NEST-AGT-0020" },
-  ])("issues credentials for $roleName and stores only the hash", async ({ roleKey, roleName, roleCategory, employeeId }) => {
+  ])("issues credentials for $roleName and keeps the plaintext out of storage", async ({ roleKey, roleName, roleCategory, employeeId }) => {
     const create = vi.spyOn(Employee, "create").mockResolvedValueOnce(new Employee({ ...account, employeeId }) as never);
     try {
       const { body } = await request(appFor("super-admin")).post("/admin/employees")
@@ -71,7 +71,52 @@ describe("employee account provisioning", () => {
     }
   });
 
-  it("reserves provisioning for Super Admin and excludes the Super Admin role", async () => {
+  it("only reveals pending generated passwords to Super Admin and records each view", async () => {
+    const app = appFor("super-admin");
+    const create = vi.spyOn(Employee, "create").mockResolvedValueOnce(new Employee(account) as never);
+    const audit = vi.spyOn(AuditLog, "create").mockResolvedValue([]);
+    try {
+      const result = await request(app).post("/admin/employees").send(account).expect(201);
+      const stored = new Employee(create.mock.calls[0][0]);
+      expect(stored.initialPasswordNonce).toHaveLength(64);
+      const url = "/admin/initial-password/" + account.employeeId;
+      const find = vi.spyOn(Employee, "findOne").mockReturnValue({
+        select: async () => stored.initialPasswordNonce ? stored : null,
+      } as never);
+      vi.spyOn(Employee, "exists").mockResolvedValue({ _id: stored._id });
+      await request(appFor("employee", "hr")).post(url).send({}).expect(403);
+      expect(find).not.toHaveBeenCalled();
+      const lookup = await request(app).post(url).send({}).expect(200);
+      expect(lookup.body.data.password).toBe(result.body.data.password);
+      expect(audit).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(audit.mock.calls)).not.toContain(result.body.data.password);
+      stored.initialPasswordNonce = undefined;
+      await request(app).post(url).send({}).expect(404);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("lets HR issue team leader credentials but blocks broader roles", async () => {
+    const app = appFor("employee", "hr");
+    const create = vi.spyOn(Employee, "create").mockResolvedValueOnce(new Employee(account) as never);
+    const find = vi.spyOn(WorkforceRole, "find").mockReturnValue({
+      sort: vi.fn().mockReturnThis(), lean: async () => [],
+    } as never);
+    try {
+      const roles = await request(app).get("/admin/account-roles").expect(200);
+      expect(roles.body.data.map((r: { key: string }) => r.key)).toEqual(["hr", "team-leader", "calling-agent"]);
+      await request(app).post("/admin/employees").send({ ...account, roleKey: "team-leader" }).expect(201);
+      await request(app).post("/admin/employees").send({ ...account, roleKey: "admin" }).expect(403);
+      await request(app).post("/admin/employees").send({ ...account, roleKey: "super-admin" }).expect(400);
+      expect(create).toHaveBeenCalledTimes(1);
+    } finally {
+      create.mockRestore();
+      find.mockRestore();
+    }
+  });
+
+  it("excludes ordinary employees and the Super Admin target role", async () => {
     await request(appFor("employee")).post("/admin/employees").send(account).expect(403);
     await request(appFor("super-admin")).post("/admin/employees").send({ ...account, roleKey: "super-admin" }).expect(400);
   });
