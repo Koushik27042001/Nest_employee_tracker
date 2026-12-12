@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError, apiUrl, message } from "./api";
 import type { Employee } from "./api";
@@ -67,6 +67,7 @@ export function EmployeeProfile({ employee, accountBusy, onUpdate, onUnauthentic
   }
 
   return <div className="employee-profile">
+    <PrivateFeedback />
     <section className="panel profile-identity" aria-labelledby="employee-name">
       <EmployeeAvatar employee={employee} large />
       <div className="profile-identity-info">
@@ -144,4 +145,21 @@ export function EmployeeProfile({ employee, accountBusy, onUpdate, onUnauthentic
       </div>
     </section>
   </div>;
+}
+
+function PrivateFeedback() {
+  const [reviews, setReviews] = useState<{ _id: string; fields: { reviewerName: string; rating: number; comments: string } }[]>([]);
+  const [error,setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    api<typeof reviews>("/website/my-reviews").then(data => { if (active) setReviews(data); })
+      .catch(e => { if (active) setError(message(e)); });
+    return () => { active = false; };
+  }, []);
+  if (error) return <p role="alert">{error}</p>;
+  return reviews.length ? <section className="panel"><h2>Private customer feedback</h2>
+    {reviews.map(({_id,fields}) => <article key={_id}>
+      <strong>{fields.reviewerName} ? {fields.rating}/5</strong>
+      <p>{fields.comments}</p></article>)}
+  </section> : null;
 }

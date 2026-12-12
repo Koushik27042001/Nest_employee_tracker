@@ -1,4 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { myReviews } from "../website/controllers.ts";
+import { publicRoutes, adminRoutes } from "../website/routes.ts";
 import bcrypt from "bcrypt";
 import { parse as parseCookie } from "cookie";
 import { json, Router } from "express";
@@ -48,6 +50,7 @@ export function workforceRoutes(options: {
   revocations: Revocations;
   secure: boolean;
   origin: string;
+  websiteOrigin?: string;
   partitionedCookies?: boolean;
   cloudinary?: Cloudinary;
   superAdmin?: SuperAdminIdentity;
@@ -61,6 +64,7 @@ export function workforceRoutes(options: {
     next();
   });
   router.use(sharedRateLimit("api-source", 2400, 60_000, "Too many requests. Wait a moment and try again."));
+  router.use("/website/public", publicRoutes(options.websiteOrigin ?? "https://nestindia.net"));
   router.use(json({ limit: "64kb" }));
   router.use(async (request, response, next) => {
     const cookies = parseCookie(request.headers.cookie ?? "");
@@ -207,6 +211,8 @@ export function workforceRoutes(options: {
     }
     response.json({ data: { employeeId: employee.employeeId, role: employee.role, mfaRequired: false } });
   });
+  router.get("/website/my-reviews", myReviews);
+  router.use("/website/admin", adminRoutes(workforceAccess));
   mountManagementRoutes(router);
   mountProfileRoutes(router, options.cloudinary);
   const passwordLimit = sharedRateLimit("password-change", 8, 15 * 60_000, "Too many password change attempts. Try again later.", {

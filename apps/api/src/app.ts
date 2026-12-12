@@ -7,6 +7,7 @@ import { RateLimitStoreUnavailable } from "./rate-limit.ts";
 
 export interface Dependencies {
   mongo: () => Promise<unknown>;
+  websiteOrigin?: string;
   workforce?: Router;
   workforceReady?: () => boolean;
   trustProxy?: number;
@@ -21,7 +22,9 @@ export function createApp(webOrigin: string, dependencies: Dependencies) {
     next();
   });
   app.use(helmet());
-  app.use(cors({ origin: webOrigin, credentials: true }));
+  app.use(cors((req, done) => done(null, /^\/api\/v1\/website\/public(?:\/|$)/i.test(req.path)
+    ? { origin: dependencies.websiteOrigin ?? "https://nestindia.net", credentials: false }
+    : { origin: webOrigin, credentials: true })));
   app.get("/health/live", (_request, response) => {
     response.json({ data: { status: "live" } });
   });

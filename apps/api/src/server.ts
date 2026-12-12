@@ -1,3 +1,4 @@
+import { WebsiteRecord } from "./website/models.ts";
 import mongoose from "mongoose";
 import pino from "pino";
 import { z } from "zod";
@@ -18,6 +19,7 @@ const logger = pino();
 const environment = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  WEBSITE_ORIGIN: z.url().refine(value => new URL(value).origin === value && /^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(value)).default("https://nestindia.net"),
   WEB_ORIGIN: z.url().refine((value) => /^https?:/u.test(value) && new URL(value).origin === value),
   CROSS_SITE_COOKIES: z.enum(["true", "false"]).default("false"),
   MONGODB_URI: z.string().regex(/^mongodb(?:\+srv)?:\/\//u),
@@ -31,7 +33,7 @@ const environment = z.object({
   JWT_SECRET: z.string().min(32),
   MONGODB_MAX_POOL_SIZE: z.coerce.number().int().min(5).max(100).default(20),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
-}).refine((env) => env.NODE_ENV !== "production" || env.WEB_ORIGIN.startsWith("https://"), {
+}).refine((env) => env.NODE_ENV !== "production" || (env.WEB_ORIGIN.startsWith("https://") && env.WEBSITE_ORIGIN.startsWith("https://")), {
   path: ["WEB_ORIGIN"],
   message: "Production requires an HTTPS web origin",
 }).safeParse(process.env);
@@ -67,9 +69,11 @@ const workforce = workforceRoutes({
   },
   secure: config.NODE_ENV === "production",
   origin: config.WEB_ORIGIN,
+  websiteOrigin: config.WEBSITE_ORIGIN,
   partitionedCookies: config.CROSS_SITE_COOKIES === "true",
 });
 const app = createApp(config.WEB_ORIGIN, {
+  websiteOrigin: config.WEBSITE_ORIGIN,
   trustProxy: config.TRUST_PROXY_HOPS,
   workforce,
   workforceReady: () => !draining && indexesReady && mongoose.connection.readyState === 1,
@@ -105,7 +109,7 @@ try {
   });
   await Promise.all([
     Employee.createIndexes(), Attendance.createIndexes(), JwtRevocation.createIndexes(), RateLimitCounter.createIndexes(),
-    WorkforceRole.createIndexes(),
+    WorkforceRole.createIndexes(), WebsiteRecord.createIndexes(),
     AccountActivationToken.createIndexes(), PasswordResetToken.createIndexes(), AuditLog.createIndexes(),
     AttendanceCorrection.createIndexes(), Department.createIndexes(), Team.createIndexes(),
     Project.createIndexes(), Campaign.createIndexes(), Shift.createIndexes(), ShiftAssignment.createIndexes(),

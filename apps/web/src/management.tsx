@@ -6,7 +6,9 @@ import { EmployeeProfile } from "./employee-profile";
 import { Requests, can } from "./requests";
 import type { RequestPage } from "./requests";
 
-type Page = "Workforce" | "Roles" | "My profile" | RequestPage;
+import { Website } from "./website";
+
+type Page = "Website Management" | "Workforce" | "Roles" | "My profile" | RequestPage;
 type PermissionGroup = { module: string; actions: string[] };
 type Role = {
   key: string; name: string; description: string; category: string; scope: string;
@@ -145,6 +147,7 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
     ...(canManageRoles ? ["Roles" as const] : []),
     ...(can(employee, "leave.create") || can(employee, "leave.view") ? ["Leave requests" as const] : []),
     ...(can(employee, "ticket.create") || can(employee, "ticket.view") ? ["Support tickets" as const] : []),
+    ...(isSuperAdmin || (employee.scope === "organization" && employee.permissions?.includes("website.manage")) ? ["Website Management" as const] : []),
     "My profile",
   ];
   const [page, setPage] = useState<Page>(pages[0]);
@@ -288,6 +291,7 @@ export function Management({ employee, onLogout, onProfileUpdate }: {
         <div className="page-title"><h1>{page}</h1></div>
         {error && <p className="error" role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
+        {page === "Website Management" && <Website />}
         {page === "Workforce" && <section className="panel">
           <div className="section-heading"><h2>Organization attendance</h2>
             <button className="secondary" onClick={() => setRevision((value) => value + 1)}>Refresh</button></div>

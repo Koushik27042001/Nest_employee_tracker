@@ -1,0 +1,60 @@
+import type { RequestHandler } from "express";
+import { z } from "zod";
+import { article, kinds, publications, WebsiteRecord } from "./models.ts";
+
+const published = (kind: string) => publications.some(value => value === kind);
+const id = z.string().regex(/^[a-f0-9]{24}$/);
+const invalid = { error: { message: "Check the submitted fields and try again." } };
+
+export const feed: RequestHandler = async (req,res) => {
+  const kind = String(req.params.kind);
+  if (!published(kind)) return res.sendStatus(404);
+  const data = await WebsiteRecord.find({ kind, status: "approved" })
+    .select("fields.title fields.body").sort({ _id: -1 }).limit(50).lean();
+  res.json({ data });
+};
+
+export const list: RequestHandler = async (req,res) => {
+  const query = z.object({ kind: z.enum(kinds), page: z.coerce.number().int().min(1).max(100000) }).safeParse(req.query);
+  if (!query.success) return res.status(400).json(invalid);
+  const { kind, page } = query.data;
+  const data = await WebsiteRecord.find({ kind }).sort({ _id: -1 }).skip((page-1)*20).limit(20).lean();
+  res.json({ data });
+};
+
+export const create: RequestHandler = async (req,res) => {
+  const input = z.strictObject({ kind: z.enum(publications), fields: article }).safeParse(req.body);
+  if (!input.success) return res.status(400).json(invalid);
+  const data = await WebsiteRecord.create({ ...input.data, history: [{ actor: res.locals.employee.employeeId, action: "created" }] });
+  res.status(201).json({ data });
+};
+
+export const update: RequestHandler = async (req,res) => {
+  const input = z.strictObject({ revision: z.number().int().nonnegative(), status: z.enum(["pending","approved","rejected"]),
+    note: z.string().trim().max(2000), fields: article.optional() }).safeParse(req.body);
+  if (!input.success || !id.safeParse(req.params.id).success) return res.status(400).json(invalid);
+  const { revision, ...changes } = input.data;
+  const data = await WebsiteRecord.findOneAndUpdate({
+    _id: req.params.id, revision, ...(changes.fields ? { kind: { $in: publications } } : {}),
+  }, {
+    $set: changes, $inc: { revision: 1 },
+    $push: { history: { actor: res.locals.employee.employeeId, action: "updated / " + changes.status } },
+  }, { returnDocument: "after" });
+  if (!data) return res.status(409).json({ error: { message: "Record changed or unavailable. Refresh and retry." } });
+  res.json({ data });
+};
+
+export const download: RequestHandler = async (req,res) => {
+  if (!id.safeParse(req.params.id).success) return res.sendStatus(400);
+  const record = await WebsiteRecord.findOneAndUpdate({ _id: req.params.id, resume: { $exists: true } },
+    { $push: { history: { actor: res.locals.employee.employeeId, action: "downloaded resume" } } }).select("+resume");
+  if (!record?.resume) return res.sendStatus(404);
+  res.attachment("resume.pdf").send(record.resume);
+};
+
+export const myReviews: RequestHandler = async (_req,res) => {
+  const data = await WebsiteRecord.find({
+    kind: "reviews", status: "approved", "fields.employeeId": String(res.locals.employee._id),
+  }).select("fields.reviewerName fields.rating fields.comments createdAt").sort({ _id: -1 }).limit(50).lean();
+  res.json({ data });
+};

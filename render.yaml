@@ -19,9 +19,15 @@ services:
       - key: CLOUDINARY_URL
         sync: false
       - key: WEB_ORIGIN
-        value: https://koushik27042001.github.io
+        value: https://portal.nestindia.net
+      - key: WEBSITE_ORIGIN
+        value: https://nestindia.net
+      - key: TURNSTILE_SECRET
+        sync: false
+      - key: WEBSITE_REVIEW_EMPLOYEES
+        sync: false
       - key: CROSS_SITE_COOKIES
-        value: "true"
+        value: "false"
       - key: JWT_SECRET
         generateValue: true
       - key: MONGODB_MAX_POOL_SIZE

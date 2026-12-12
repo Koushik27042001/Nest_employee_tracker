@@ -7,6 +7,7 @@ import { Attendance, Employee } from "./models.ts";
 
 const scopes = ["self", "team", "department", "project", "organization"] as const;
 const permissionActions = {
+  website: ["manage"],
   employee: ["view", "create", "update", "delete", "assign", "export", "manage"],
   role: ["view", "create", "update", "delete", "assign", "manage"],
   attendance: ["view", "create", "update", "delete", "approve", "reject", "export", "manage"],
