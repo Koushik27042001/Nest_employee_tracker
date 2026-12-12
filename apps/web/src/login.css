@@ -1,3 +1,6 @@
+html:has(#root > .login) { scrollbar-width: none; }
+html:has(#root > .login)::-webkit-scrollbar { display: none; }
+
 .login {
   --login-orange: #ff933f;
   --login-orange-dark: #67eaff;
