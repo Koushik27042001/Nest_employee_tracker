@@ -25,6 +25,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(
 
 const candidate = { name: "Visitor", email: "visitor@example.org", consent: true, domain: "Research" };
 it.each([
+  ["testimonials", { reviewerName: "Alex", role: "Designer", rating: 4, comments: "Very helpful team", publishConsent: true }],
   ["applications", candidate],
   ["interviews", { ...candidate, availability: "Monday" }],
   ["enquiries", { name: candidate.name, email: candidate.email, consent: true, inquiryType: "Other", message: "Please get in touch" }],
@@ -86,4 +87,20 @@ it("allows organization managers to draft and moderate with session CSRF and rev
   await request(app).patch(url).set(headers).send(change).expect(200);
   expect(patch).toHaveBeenCalledWith({ _id:id,revision:0 },expect.objectContaining({ $inc:{revision:1} }),expect.anything());
   await request(app).patch(url).set(headers).send({ ...change,status:"rejected" }).expect(409);
+});
+
+it("only lists approved public reviews with consent and excludes internal fields", async () => {
+  const select = vi.fn().mockReturnThis();
+  const query = { select, sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), lean: async () => [] };
+  const find = vi.spyOn(WebsiteRecord, "find").mockReturnValue(query as never);
+  await request(app).get(base+"public/testimonials").expect(200, { data: [] });
+  expect(find).toHaveBeenCalledWith({kind:"testimonials", status:"approved", "fields.publishConsent":true});
+  expect(select).toHaveBeenCalledWith("-_id fields.reviewerName fields.role fields.rating fields.comments");
+});
+
+it("rejects self-approval and missing public consent", async () => {
+  const review = { reviewerName:"Alex", rating:5, comments:"Helpful staff" };
+  for (const extra of [{}, {publishConsent:true, status:"approved"}]) {
+    expect(await accept("testimonials", {...review,...extra}, async () => undefined)).toBeNull();
+  }
 });

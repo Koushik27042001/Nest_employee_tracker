@@ -4,7 +4,7 @@ import { api, apiUrl, message } from "./api";
 
 const path = "/website/admin";
 const publications = ["vacancies", "blogs", "content"];
-const kinds = ["enquiries", "reviews", "applications", "interviews", ...publications];
+const kinds = ["enquiries", "testimonials", "reviews", "applications", "interviews", ...publications];
 type Row = {
   _id: string; createdAt: string; revision: number; fields: Record<string,string>;
   status: string; note?: string; history: { actor: string; action: string; at: string }[];
@@ -14,7 +14,7 @@ export function Website() {
   const [kind, select] = useState(kinds[0]);
   return <section className="panel">
     <label>Website records<select value={kind} onChange={event => select(event.target.value)}>
-      {kinds.map(value => <option key={value} value={value}>{value[0].toUpperCase()+value.slice(1)}</option>)}
+      {kinds.map(value => <option key={value} value={value}>{value === "testimonials" ? "Public reviews" : value === "reviews" ? "Private employee feedback" : value[0].toUpperCase()+value.slice(1)}</option>)}
     </select></label>
     <Records key={kind} kind={kind} />
   </section>;
@@ -64,7 +64,7 @@ function Records({ kind }: { kind: string }) {
   return <>
     {publishing && <details><summary>Create draft</summary>
       <form onSubmit={e => void save(e)}>{editor()}<button disabled={busy}>Save draft</button></form></details>}
-    <p>{publishing ? "Approved entries appear on the public website." : "Submissions remain private in every status."}</p>
+    <p>{publishing || kind === "testimonials" ? "Approved entries appear on the public website." : "Submissions remain private in every status."}</p>
     {error && <p role="alert">{error}</p>}
     <button disabled={busy} onClick={() => refresh(n => n+1)}>Refresh</button>
     {!busy && !rows.length && !error && <p>No records on this page.</p>}

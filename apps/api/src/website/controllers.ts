@@ -8,6 +8,12 @@ const invalid = { error: { message: "Check the submitted fields and try again." 
 
 export const feed: RequestHandler = async (req,res) => {
   const kind = String(req.params.kind);
+  if (kind === "testimonials") {
+    const data = await WebsiteRecord.find({ kind, status: "approved", "fields.publishConsent": true })
+      .select("-_id fields.reviewerName fields.role fields.rating fields.comments")
+      .sort({ _id: -1 }).limit(50).lean();
+    return res.json({ data });
+  }
   if (!published(kind)) return res.sendStatus(404);
   const data = await WebsiteRecord.find({ kind, status: "approved" })
     .select("fields.title fields.body").sort({ _id: -1 }).limit(50).lean();

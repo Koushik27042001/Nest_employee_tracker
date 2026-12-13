@@ -14,6 +14,11 @@ const candidate = {
   }).optional(),
 };
 export const submissions = {
+  testimonials: z.strictObject({
+    reviewerName: name, role: z.string().trim().max(80).optional(),
+    comments: z.string().trim().min(10).max(2000), rating: z.number().int().min(1).max(5),
+    publishConsent: z.literal(true),
+  }),
   reviews: z.strictObject({ employeeId: z.string().regex(/^[a-f0-9]{24}$/), reviewerName: name,
     comments: z.string().trim().min(10).max(2000), rating: z.number().int().min(1).max(5), consent: z.literal(true) }),
   enquiries: z.strictObject({ ...contact, organization: optional, inquiryType: name, service: optional,
