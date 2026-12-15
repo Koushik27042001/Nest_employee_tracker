@@ -3,7 +3,7 @@ import express from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { mayDelegateRole, mountManagementRoutes, scopedEmployees, scopeAllowsDelegation, workforceAccess, WorkforceRole } from "./management.ts";
-import { AuditLog, Employee } from "./models.ts";
+import { Attendance, AuditLog, Employee, LeaveRequest, SupportTicket } from "./models.ts";
 import { mountExtendedRoutes } from "./modules.ts";
 
 describe("role assignment boundaries", () => {
@@ -51,7 +51,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
   function appFor(role: string, workforceRole = "calling-agent") {
     const app = express();
     app.use(express.json(), (_request, response, next) => {
-      response.locals.employee = new Employee({ role, workforceRole });
+      response.locals.employee = new Employee({ role, workforceRole, department: account.department, team: account.team });
       next();
     });
     const router = express.Router();
@@ -142,6 +142,81 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
       expect(create).toHaveBeenCalledTimes(1);
     } finally {
       create.mockRestore();
+    }
+  });
+
+  it("allows TLs to issue only their own team's Calling Agent credentials", async () => {
+    const tl = appFor("employee", "team-leader");
+    const agent = { ...account, roleKey: "calling-agent", employeeId: "NEST-AGT-0090" };
+    const create = vi.spyOn(Employee, "create").mockResolvedValueOnce(new Employee(agent) as never);
+    try {
+      const roles = await request(tl).get("/admin/account-roles").expect(200);
+      expect(roles.body.data).toEqual([expect.objectContaining({ key: "calling-agent" })]);
+      await request(tl).post("/admin/employees").send(agent).expect(201);
+      await request(tl).post("/admin/employees").send(account).expect(403);
+      await request(tl).post("/admin/employees").send({ ...agent, team: "Other" }).expect(403);
+      await request(tl).post("/admin/employees").send({ ...agent, department: "Other" }).expect(403);
+      await request(tl).put("/admin/employees/TEST/role").send({ roleKey: "hr" }).expect(403);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(create.mock.calls[0][0]).toMatchObject({ workforceRole: "calling-agent", team: account.team });
+    } finally {
+      create.mockRestore();
+    }
+  });
+
+  it("limits the all-team TL attendance query to agent roles", async () => {
+    const tl = appFor("employee", "team-leader");
+    const keys = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue(["custom-agent"] as never);
+    const rows = vi.spyOn(Employee, "aggregate").mockResolvedValue([]);
+    try {
+      await request(tl).get("/management/attendance").expect(200);
+      expect(keys).toHaveBeenCalledWith("key", { category: "agent" });
+      expect(rows.mock.calls[0][0]?.[0]).toEqual({ $match: { $and: [{
+        archived: { $ne: true }, role: "employee", workforceRole: { $in: ["calling-agent", "custom-agent", null] },
+      }] } });
+    } finally {
+      keys.mockRestore();
+      rows.mockRestore();
+    }
+  });
+
+  it("filters live attendance to agent IDs for team leaders", async () => {
+    const id = new Employee()._id;
+    const keys = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue([] as never);
+    const agents = vi.spyOn(Employee, "find").mockReturnValue({
+      select: vi.fn().mockReturnThis(), lean: async () => [{ _id: id }],
+    } as never);
+    const live = vi.spyOn(Attendance, "find").mockReturnValue({
+      sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), lean: async () => [],
+    } as never);
+    try {
+      await request(appFor("employee", "team-leader")).get("/live/attendance").expect(200);
+      expect(live.mock.calls[0][0]).toEqual({ checkedOutAt: null, employee: { $in: [id] } });
+    } finally {
+      keys.mockRestore();
+      agents.mockRestore();
+      live.mockRestore();
+    }
+  });
+
+  it("keeps leave decisions and other employees' tickets with HR, including confidential tickets", async () => {
+    const tl = appFor("employee", "team-leader");
+    const hr = appFor("employee", "hr");
+    const chain = { sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), lean: async () => [] };
+    const tickets = vi.spyOn(SupportTicket, "find").mockReturnValue(chain as never);
+    const leaves = vi.spyOn(LeaveRequest, "find").mockReturnValue(chain as never);
+    try {
+      await request(tl).get("/leaves").expect(403);
+      await request(tl).post("/leaves/123/approve").send({}).expect(403);
+      await request(tl).get("/tickets").expect(200);
+      expect(tickets.mock.calls[0][0]).toEqual({ owner: expect.anything() });
+      await request(hr).get("/tickets").expect(200);
+      await request(hr).get("/leaves").expect(200);
+      expect(tickets.mock.calls[1][0]).toEqual({});
+      expect(leaves.mock.calls[0][0]).toEqual({});
+    } finally {
+      tickets.mockRestore();
+      leaves.mockRestore();
     }
   });
 

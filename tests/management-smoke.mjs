@@ -31,13 +31,18 @@ try {
     if (endpoint === "/attendance/check-out") record = { ...record, checkedOutAt: now, totals: { elapsed: 1, breaks: 0, net: 1 }, status: "checked-out" };
     const data = {
       "/auth/session": { name: "Test HR", employeeId: "HR001", role: role === "Super Admin" ? "super-admin" : "employee", roleCategory: "management",
-        scope: "organization", roleName: role, shift: { name:"Day",start:"09:00",end:"18:00" },
-        permissions: role === "Collections" || role === "Custom Manager" ? ["leave.create"] : ["employee.create","employee.assign","attendance.view","leave.create","leave.view"] },
+        department: "Sales", team: "West", roleKey: role === "Team Leader" ? "team-leader" : "hr",
+        scope: role === "Team Leader" ? "team" : "organization", roleName: role, shift: { name:"Day",start:"09:00",end:"18:00" },
+        permissions: role === "Team Leader" ? ["employee.create","employee.view","attendance.view","leave.create"] : role === "Collections" || role === "Custom Manager" ? ["leave.create"] : ["employee.create","employee.assign","attendance.view","leave.create","leave.view"] },
       "/admin/initial-password/MGT001": req.method() === "GET" ? { available } :
         { available: true, employeeId:"MGT001",email:"test@example.org",password:"test-value" },
       "/admin/initial-password/NEST0002": { available: false },
       "/management/workforce": { employees: [], hasNext: false },
-      "/management/attendance": { employees: [] },
+      "/management/attendance": { employees: role === "Team Leader" ? [{
+        employeeId:"AGT008",name:"Test Agent",email:"agent@example.org",department:"Operations",team:"East",
+        shift:{name:"Morning",start:"09:00",end:"18:00"},active:true,attendanceStatus:"checked-out",
+        checkedInAt:"2026-12-01T03:30:00Z",checkedOutAt:"2026-12-01T12:30:00Z",
+      }] : [] },
       "/auth/csrf-token": { token:"test" },
       "/admin/account-roles": [{key:"team-leader",category:"management",name:"Team Leader",status:"active"}],
       "/admin/employees": { employeeId:"MGT001",roleName:"Team Leader",password:"example" },
@@ -100,6 +105,21 @@ try {
     await click("Check in");
     await checkOutEarly();
     await page.getByText(/Checked out at/).waitFor();
+    if (role === "Team Leader") {
+      await page.getByText("Agent attendance across all teams").waitFor();
+      await page.getByText(/agent@example.org/).waitFor();
+      assert.equal(await page.getByRole("button", { name: /leave requests|support tickets/i }).count(), 0);
+      await click("Employee accounts");
+      await page.getByText("Create agent account").waitFor();
+      assert.equal(await page.getByLabel("Employee role").inputValue(), "Calling Agent");
+      assert.equal(await page.getByLabel("Team", { exact:true }).isEditable(), false);
+      await fill({employeeId:"AGT009",name:"New Agent",email:"new@example.org"});
+      const sent = page.waitForRequest(req => req.url().endsWith("/admin/employees"));
+      await click("Create account and issue credentials");
+      const body = (await sent).postDataJSON();
+      assert.deepEqual([body.roleKey,body.department,body.team], ["calling-agent","Sales","West"]);
+      await page.getByText("New sign-in credentials").waitFor();
+    }
     console.log(role, "attendance passed");
   }
   role = "Super Admin";

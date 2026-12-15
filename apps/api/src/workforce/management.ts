@@ -50,7 +50,7 @@ const permissions = {
   "floor-admin": ["employee.view", "attendance.view"],
   am: ["employee.view", "attendance.view", "leave.view", "ticket.view"],
   "team-leader": [
-    "employee.view", "attendance.view", "leave.view", "leave.approve", "ticket.view",
+    "employee.view", "employee.create", "attendance.view",
   ],
   collections: ["collection.view", "collection.manage", "report.view"],
   "calling-agent": [
@@ -152,6 +152,16 @@ export function scopedEmployees(actor: InstanceType<typeof Employee>, scope: str
   return { _id: actor._id, archived: visible.archived };
 }
 
+// The organization-wide agent roster is read-only. Keep write scopes separate.
+export async function rosterEmployees(actor: InstanceType<typeof Employee>, scope: string) {
+  if (actor.workforceRole !== "team-leader" || actor.role === "super-admin") return scopedEmployees(actor, scope);
+  const agents = await WorkforceRole.distinct("key", { category: "agent" });
+  return {
+    archived: { $ne: true }, role: "employee" as const,
+    workforceRole: { $in: ["calling-agent", ...agents, null] },
+  };
+}
+
 export function scopeAllowsDelegation(actorScope: string, targetScope: string) {
   if (actorScope === "organization") return true;
   if (actorScope === "department") return ["self", "team", "department"].includes(targetScope);
@@ -225,7 +235,7 @@ export function mountManagementRoutes(router: Router, secret?: string) {
     const employees = await Employee.aggregate<{
       employeeId: string; name: string; department: string; team: string; active: boolean; workforceRole?: string;
     }>([
-      { $match: scopedEmployees(actor, scope) },
+      { $match: await rosterEmployees(actor, scope) },
       { $sort: { employeeId: 1 } },
       { $skip: (page.data - 1) * 50 },
       { $limit: 51 },
@@ -256,7 +266,7 @@ export function mountManagementRoutes(router: Router, secret?: string) {
     const businessDate = `${dateParts.find((part) => part.type === "year")?.value}-${dateParts.find((part) => part.type === "month")?.value}-${dateParts.find((part) => part.type === "day")?.value}`;
     const date = input.data.date ?? businessDate;
     const employeeFilters = [
-      scopedEmployees(actor, scope),
+      await rosterEmployees(actor, scope),
       ...(input.data.department ? [{ department: input.data.department }] : []),
       ...(input.data.team ? [{ team: input.data.team }] : []),
       ...(input.data.employeeId ? [{ employeeId: input.data.employeeId.toUpperCase() }] : []),
@@ -286,6 +296,7 @@ export function mountManagementRoutes(router: Router, secret?: string) {
       { $project: {
         _id: 0, employeeId: 1, name: 1, department: 1, team: 1, active: 1,
         workforceRole: 1, attendanceStatus: 1,
+        ...(actor.workforceRole === "team-leader" ? { email: 1, shift: 1, designation: 1 } : {}),
         checkedInAt: "$record.checkedInAt", checkedOutAt: "$record.checkedOutAt",
       } },
     ]);
@@ -339,6 +350,10 @@ export function mountManagementRoutes(router: Router, secret?: string) {
   });
   router.get("/admin/account-roles", requirePermission("employee.create"), async (_request, response) => {
     const access: WorkforceAccess = response.locals.workforceAccess;
+    if (access.roleKey === "team-leader") {
+      return response.json({ data: templates.filter(role => role.key === "calling-agent")
+        .map(({ key, category, name }) => ({ key, category, name, status: "active" })) });
+    }
     if (access.scope !== "organization" || !access.permissions.includes("employee.assign")) return response.sendStatus(403);
     const custom = await WorkforceRole.find({ status: "active" }).sort({ name: 1 }).lean();
     const builtIn = templates.map(role => ({ ...role, status: "active", permissions: [...permissions[role.key]] }));
@@ -357,8 +372,12 @@ export function mountManagementRoutes(router: Router, secret?: string) {
       return response.status(400).json({ error: { code: "INVALID_ROLE", message: "Choose an active employee role." } });
     }
     const access: WorkforceAccess = response.locals.workforceAccess;
-    if (response.locals.employee.role !== "super-admin" && (access.scope !== "organization" ||
-        !access.permissions.includes("employee.assign") || !mayDelegateRole(access, role))) {
+    const actor: InstanceType<typeof Employee> = response.locals.employee;
+    const allowed = access.roleKey === "team-leader"
+      ? roleKey === "calling-agent" && account.department === actor.department && account.team === actor.team
+      : actor.role === "super-admin" || (access.scope === "organization" &&
+        access.permissions.includes("employee.assign") && mayDelegateRole(access, role));
+    if (!allowed) {
       return response.status(403).json({ error: { code: "FORBIDDEN", message: "You cannot issue credentials for this role." } });
     }
     try {

@@ -27,6 +27,7 @@ type AttendanceRoster = {
     employeeId: string; name: string; department: string; team: string; active: boolean;
     workforceRole?: string; attendanceStatus: "working" | "on-break" | "checked-out" | "not-checked-in";
     checkedInAt?: string; checkedOutAt?: string;
+    email?: string; designation?: string; shift?: Employee["shift"];
   }[];
 };
 const scopes: Record<string, string> = {
@@ -150,15 +151,16 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
   const isSuperAdmin = employee.role === "super-admin";
   const canViewWorkforce = isSuperAdmin || employee.permissions?.includes("attendance.view");
   const canManageRoles = employee.permissions?.includes("role.manage") ?? isSuperAdmin;
-  const canProvision = isSuperAdmin || (employee.scope === "organization" &&
+  const isTL = employee.roleKey === "team-leader";
+  const canProvision = isSuperAdmin || (isTL && can(employee, "employee.create")) || (employee.scope === "organization" &&
     can(employee, "employee.create") && can(employee, "employee.assign"));
   const pages: Page[] = [
     ...(canViewWorkforce ? ["Workforce" as const] : []),
     ...(canProvision && !isSuperAdmin ? ["Employee accounts" as const] : []),
     ...(isSuperAdmin ? ["Initial passwords" as const] : []),
     ...(canManageRoles ? ["Roles" as const] : []),
-    ...(can(employee, "leave.create") || can(employee, "leave.view") ? ["Leave requests" as const] : []),
-    ...(can(employee, "ticket.create") || can(employee, "ticket.view") ? ["Support tickets" as const] : []),
+    ...(!isTL && (can(employee, "leave.create") || can(employee, "leave.view")) ? ["Leave requests" as const] : []),
+    ...(!isTL && (can(employee, "ticket.create") || can(employee, "ticket.view")) ? ["Support tickets" as const] : []),
     ...(isSuperAdmin || (employee.scope === "organization" && employee.permissions?.includes("website.manage")) ? ["Website Management" as const] : []),
     "My profile",
   ];
@@ -211,7 +213,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
         if (active) setRoster(data);
       }).catch(fail);
     }
-    if (page === "Employee accounts" && canProvision) {
+    if (page === "Employee accounts" && canProvision && !isTL) {
       void api<Role[]>("/admin/account-roles").then(data => {
         if (active) setRoles(data);
       }).catch(fail);
@@ -227,7 +229,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       }).catch(fail);
     }
     return () => { active = false; };
-  }, [page, isSuperAdmin, canProvision, canManageRoles, appliedDate, appliedStatus, appliedDepartment, appliedTeam, appliedEmployeeId, rosterPage, revision, onLogout]);
+  }, [page, isSuperAdmin, isTL, canProvision, canManageRoles, appliedDate, appliedStatus, appliedDepartment, appliedTeam, appliedEmployeeId, rosterPage, revision, onLogout]);
 
   async function submit<T>(
     path: string, body: object, method: string, success: string, form?: HTMLFormElement, afterSuccess?: (result: T) => void,
@@ -293,7 +295,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       email: data.get("email"),
       department: data.get("department"),
       team: data.get("team"),
-      roleKey: accountRole,
+      roleKey: isTL ? "calling-agent" : accountRole,
       shift: { name: data.get("shiftName"), start: data.get("shiftStart"), end: data.get("shiftEnd") },
     };
     void submit<Credentials>("/admin/employees", body, "POST", "Employee account created.", form, setCredentials);
@@ -341,7 +343,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
           </>}
         </section>}
         {page === "Workforce" && !isSuperAdmin && <section className="panel">
-          <div className="section-heading"><h2>Organization attendance</h2>
+          <div className="section-heading"><h2>{isTL ? "Agent attendance across all teams" : "Organization attendance"}</h2>
             <button className="secondary" onClick={() => setRevision((value) => value + 1)}>Refresh</button></div>
           <div className="profile-grid" style={{ marginBlock: "1rem" }}>
             <label>Business date<input type="date" value={filterDate} onChange={(event) => setFilterDate(event.target.value)} /></label>
@@ -363,9 +365,12 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
           </div>
           {roster && <><p className="muted">Attendance for {roster.date} · times shown in Asia/Kolkata</p>
             <div className="table-wrap"><table>
-              <thead><tr><th>Employee</th><th>Department</th><th>Team</th><th>Status</th><th>Check in</th><th>Check out</th></tr></thead>
+              <thead><tr><th>Employee</th><th>Department</th><th>Team</th>{isTL && <th>Shift (IST)</th>}<th>Status</th><th>Check in</th><th>Check out</th></tr></thead>
               <tbody>{roster.employees.map((row) => <tr key={row.employeeId}>
-                <td>{row.name} · {row.employeeId}</td><td>{row.department}</td><td>{row.team}</td>
+                <td>{row.name} &middot; {row.employeeId}
+                  {isTL && <div className="muted">{row.designation || "Agent"} &middot; {row.email}</div>}
+                </td><td>{row.department}</td><td>{row.team}</td>
+                {isTL && <td>{row.shift && <>{row.shift.name}<br />{row.shift.start} &ndash; {row.shift.end}</>}</td>}
                 <td>{!row.active ? "Inactive" : attendanceLabels[row.attendanceStatus]}</td>
                 <td>{row.checkedInAt ? formatTime.format(new Date(row.checkedInAt)) : "—"}</td>
                 <td>{row.checkedOutAt ? formatTime.format(new Date(row.checkedOutAt)) : "—"}</td>
@@ -417,7 +422,8 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
             </form></section>
             </>}
             <section className="panel profile"><form onSubmit={createAccount}>
-              <h2>Create employee account</h2>
+              <h2>{isTL ? "Create agent account" : "Create employee account"}</h2>
+              {isTL ? <label>Employee role<input readOnly value="Calling Agent" /></label> :
               <label><span id="employee-role-label">Employee role</span>
                 <select aria-labelledby="employee-role-label" required value={accountRole} onChange={(event) => setAccountRole(event.target.value)}>
                 <option value="">Choose a role</option>
@@ -427,11 +433,12 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
                       .map((role) => <option key={role.key} value={role.key}>{role.name}</option>)}
                   </optgroup>)}
               </select></label>
-              <label>New employee ID<input name="employeeId" placeholder="NEST-MGT-0002" required maxLength={80} /></label>
+              }
+              <label>New employee ID<input name="employeeId" placeholder={isTL ? "NEST-AGT-0002" : "NEST-MGT-0002"} required maxLength={80} /></label>
               <label>Full name<input name="name" required maxLength={120} /></label>
               <label>Official email<input name="email" type="email" required maxLength={254} /></label>
-              <label>Department<input name="department" required maxLength={120} /></label>
-              <label>Team<input name="team" required maxLength={120} /></label>
+              <label>Department<input name="department" required maxLength={120} readOnly={isTL} defaultValue={isTL ? employee.department : undefined} /></label>
+              <label>Team<input name="team" required maxLength={120} readOnly={isTL} defaultValue={isTL ? employee.team : undefined} /></label>
               <label>Shift name<input name="shiftName" required maxLength={120} defaultValue="General shift" /></label>
               <label>Shift start (IST)<input name="shiftStart" type="time" required defaultValue="09:00" /></label>
               <label>Shift end (IST)<input name="shiftEnd" type="time" required defaultValue="18:00" /></label>

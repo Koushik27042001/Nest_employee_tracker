@@ -5,7 +5,7 @@ import type { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import type { Cloudinary } from "../cloudinary.ts";
 import { attachmentBody, readSubmission, saveSubmission, sendAttachment, uploadAttachment } from "./attachments.ts";
-import { assignableRole, mayDelegateRole, provisionEmployee, scopedEmployees, workforceAccess } from "./management.ts";
+import { assignableRole, mayDelegateRole, provisionEmployee, rosterEmployees, scopedEmployees, workforceAccess } from "./management.ts";
 import {
   AccountActivationToken, Announcement, AuditLog, AttendanceCorrection, Campaign,
   CollectionRecord, Department, Holiday, LeaveBalance, LeavePolicy, LeaveRequest,
@@ -51,8 +51,8 @@ async function visibleOwners(actor: InstanceType<typeof Employee>, permission: s
 }
 
 async function ticketVisibility(actor: InstanceType<typeof Employee>, permission: string, mine = false) {
-  if (mine) return { owner: actor._id };
-  if (actor.role === "super-admin") return {};
+  if (mine || actor.workforceRole === "team-leader") return { owner: actor._id };
+  if (actor.role === "super-admin" || (actor.workforceRole === "hr" && permission === "ticket.view")) return {};
   const owners = await visibleOwners(actor, permission);
   return { $or: [
     { owner: actor._id }, { assignee: actor._id },
@@ -143,9 +143,10 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
     if (!paging) return response.status(400).json({ error: { code: "INVALID_PAGE", message: "Enter a valid page number." } });
     const employee = response.locals.employee;
     const access = await workforceAccess(employee);
-    const match = scopedEmployees(employee, access.scope);
+    const match = await rosterEmployees(employee, access.scope);
+    const fields = access.roleKey === "team-leader" ? "employeeId name email department team designation active shift workforceRole" : "";
     const [rows, total] = await Promise.all([
-      Employee.find(match as never).sort({ employeeId: 1 }).skip((paging.page - 1) * paging.pageSize).limit(paging.pageSize).lean(),
+      Employee.find(match as never).select(fields).sort({ employeeId: 1 }).skip((paging.page - 1) * paging.pageSize).limit(paging.pageSize).lean(),
       Employee.countDocuments(match as never),
     ]);
     response.json({ data: { rows, total, page: paging.page, pageSize: paging.pageSize } });
@@ -222,7 +223,9 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
   });
 
   router.get("/attendance/corrections", requirePermission("attendance.view"), async (_request, response) => {
-    response.json({ data: await AttendanceCorrection.find().sort({ createdAt: -1 }).limit(200).lean() });
+    const actor = response.locals.employee;
+    const filter = actor.workforceRole === "team-leader" ? { employee: actor._id } : {};
+    response.json({ data: await AttendanceCorrection.find(filter).sort({ createdAt: -1 }).limit(200).lean() });
   });
 
   router.post("/attendance/corrections/:correctionId/:decision", requirePermission("attendance.approve"), async (request, response) => {
@@ -450,7 +453,11 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
 
   router.get("/live/attendance", requirePermission("attendance.view"), async (_request, response) => {
     const now = new Date();
-    const rows = await Attendance.find({ checkedOutAt: null }).sort({ checkedInAt: -1 }).limit(500).lean();
+    const actor = response.locals.employee;
+    const agents = actor.workforceRole === "team-leader"
+      ? await Employee.find(await rosterEmployees(actor, "team")).select("_id").lean() : null;
+    const rows = await Attendance.find({ checkedOutAt: null, ...(agents ? { employee: { $in: agents.map(agent => agent._id) } } : {}) })
+      .sort({ checkedInAt: -1 }).limit(500).lean();
     response.setHeader("Cache-Control", "no-store");
     response.json({ data: { serverTime: now, count: rows.length, records: rows } });
   });
