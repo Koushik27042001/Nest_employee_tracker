@@ -114,7 +114,11 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     } as never);
     try {
       const roles = await request(app).get("/admin/account-roles").expect(200);
-      expect(roles.body.data.map((r: { key: string }) => r.key)).toEqual(["hr", "team-leader", "calling-agent"]);
+      expect(roles.body.data.map((r: { key: string }) => r.key)).toEqual(["hr", "floor-admin", "am", "team-leader", "calling-agent"]);
+      expect(roles.body.data).toEqual(expect.arrayContaining([
+        { key: "floor-admin", name: "Floor Admin", category: "management", status: "active" },
+        { key: "am", name: "AM (Assistant Manager)", category: "management", status: "active" },
+      ]));
       await request(app).post("/admin/employees").send({ ...account, roleKey: "team-leader" }).expect(201);
       await request(app).post("/admin/employees").send({ ...account, roleKey: "admin" }).expect(403);
       await request(app).post("/admin/employees").send({ ...account, roleKey: "super-admin" }).expect(400);
@@ -122,6 +126,22 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     } finally {
       create.mockRestore();
       find.mockRestore();
+    }
+  });
+
+  it.each([
+    { roleKey: "floor-admin", scope: "team" },
+    { roleKey: "am", scope: "department" },
+  ])("lets HR create a scoped $roleKey account without granting provisioning rights", async ({ roleKey, scope }) => {
+    const create = vi.spyOn(Employee, "create").mockResolvedValueOnce(new Employee(account) as never);
+    try {
+      await request(appFor("employee", "hr")).post("/admin/employees").send({ ...account, roleKey }).expect(201);
+      const stored = new Employee(create.mock.calls[0][0]);
+      expect(await workforceAccess(stored)).toMatchObject({ roleKey, roleCategory: "management", scope });
+      await request(appFor("employee", roleKey)).post("/admin/employees").send(account).expect(403);
+      expect(create).toHaveBeenCalledTimes(1);
+    } finally {
+      create.mockRestore();
     }
   });
 

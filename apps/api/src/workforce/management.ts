@@ -47,6 +47,8 @@ const permissions = {
     "employee.view", "attendance.view", "shift.view", "team.view", "project.view",
     "report.view", "report.export",
   ],
+  "floor-admin": ["employee.view", "attendance.view"],
+  am: ["employee.view", "attendance.view", "leave.view", "ticket.view"],
   "team-leader": [
     "employee.view", "attendance.view", "leave.view", "leave.approve", "ticket.view",
   ],
@@ -82,6 +84,8 @@ const templates = [
   { key: "hr", name: "HR", category: "management", scope: "organization" },
   { key: "admin", name: "Admin", category: "management", scope: "organization" },
   { key: "operations-head", name: "Operations Head", category: "management", scope: "department" },
+  { key: "floor-admin", name: "Floor Admin", category: "management", scope: "team" },
+  { key: "am", name: "AM (Assistant Manager)", category: "management", scope: "department" },
   { key: "team-leader", name: "Team Leader", category: "management", scope: "team" },
   { key: "collections", name: "Collection Department", category: "management", scope: "department" },
   { key: "calling-agent", name: "Calling Agent", category: "agent", scope: "self" },
