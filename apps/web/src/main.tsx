@@ -5,6 +5,7 @@ import { api, ApiError, message } from "./api";
 import type { Employee } from "./api";
 import { EmployeeAvatar, EmployeeProfile } from "./employee-profile";
 import { useEarlyExit } from "./early-exit";
+import { MyPayslips } from "./hr";
 import { Management } from "./management";
 import { LoginIllustrations } from "./login-illustrations";
 import { Requests, can } from "./requests";
@@ -142,10 +143,11 @@ function SignIn({ onLogin }: { onLogin: (employee: Employee) => void }) {
   </main>;
 }
 
-const pages = ["Overview", "My attendance", "My breaks", "Leave requests", "Support tickets", "My profile"] as const;
+const pages = ["Overview", "My attendance", "My breaks", "My payslips", "Leave requests", "Support tickets", "My profile"] as const;
 const icons: Record<(typeof pages)[number], ReactNode> = {
   Overview: <path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z" />,
   "My attendance": <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4m10-4v4M3 10h18m-13 6 2 2 5-5" /></>,
+  "My payslips": <path d="M5 3h14v18l-4-2-3 2-3-2-4 2V3zm4 5h6m-6 5h6" />,
   "My breaks": <path d="M4 7h13v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM17 8h2a2 2 0 0 1 0 4h-2M3 21h17" />,
   "My profile": <><circle cx="12" cy="8" r="4" /><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2" /></>,
   "Leave requests": <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M8 3v4m8-4v4" /></>,
@@ -410,6 +412,7 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
           <AttendanceHistory records={history?.slice(0, 5) ?? null} now={now} />
         </>}
         {page === "My attendance" && <AttendanceHistory records={history} now={now} />}
+        {page === "My payslips" && <MyPayslips />}
         {page === "My breaks" && <BreakHistory records={history} now={now} />}
         {(page === "Leave requests" || page === "Support tickets") && <Requests key={page} page={page} employee={employee} />}
         {page === "My profile" && <EmployeeProfile employee={employee} accountBusy={busy} onUpdate={onProfileUpdate}

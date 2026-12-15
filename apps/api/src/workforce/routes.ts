@@ -9,6 +9,7 @@ import { employeeRateLimitKey, sharedRateLimit } from "../rate-limit.ts";
 import { loginTime, csrfCookie, jwtAuth, jwtCookie, newCsrfToken, nowSeconds } from "./jwt.ts";
 import type { AuthClaims, Revocations } from "./jwt.ts";
 import { AccountActivationToken, Attendance, AuditLog, Employee, PasswordResetToken } from "./models.ts";
+import { mountHRRoutes, recordActivity } from "./hr.ts";
 import { mountManagementRoutes, workforceAccess } from "./management.ts";
 import { mountExtendedRoutes } from "./modules.ts";
 import { employeeProfile, mountProfileRoutes } from "./profile.ts";
@@ -202,6 +203,7 @@ export function workforceRoutes(options: {
       return response.status(401).json({ error: { code: "INVALID_CREDENTIALS", message: "Employee ID, email, or password is incorrect." } });
     }
     const issued = await auth.issue(employee.id, employee.authVersion, employee.role === "super-admin" ? true : undefined);
+    await recordActivity(employee, "Sign in");
     response.cookie(jwtCookie, issued.token, { ...cookie, maxAge: issued.maxAge });
     response.cookie(csrfCookie, issued.csrf, { ...cookie, maxAge: issued.maxAge });
     response.clearCookie("nest.sid", cookie);
@@ -254,6 +256,7 @@ export function workforceRoutes(options: {
     response.status(403).json({ error: { code: "FORBIDDEN", message: "Attendance and breaks are unavailable for Super Admin." } });
   });
   mountManagementRoutes(router, initialSecret);
+  mountHRRoutes(router);
   mountProfileRoutes(router, options.cloudinary);
   const passwordLimit = sharedRateLimit("password-change", 8, 15 * 60_000, "Too many password change attempts. Try again later.", {
     keyGenerator: employeeRateLimitKey,
@@ -276,6 +279,7 @@ export function workforceRoutes(options: {
     const replacement = await bcrypt.hash(input.data.newPassword, 12);
     const updated = await Employee.updateOne(filter, { $set: { passwordHash: replacement }, $unset: { initialPasswordNonce: 1 }, $inc: { authVersion: 1 } });
     if (!updated.modifiedCount) return response.status(unauthorized.status).json(unauthorized.body);
+    await recordActivity(employee, "Password change", loginTime(claims));
     response.clearCookie(jwtCookie, cookie).clearCookie(csrfCookie, cookie).sendStatus(204);
   });
   router.post(["/auth/logout", "/auth/logout-all"], async (request, response, next) => {
@@ -289,11 +293,13 @@ export function workforceRoutes(options: {
   router.post("/auth/logout", async (_request, response) => {
     const claims: AuthClaims = response.locals.claims;
     await options.revocations.add(claims.jti, Math.max(1, claims.absolute - nowSeconds()));
+    await recordActivity(response.locals.employee, "Sign out", loginTime(claims));
     response.clearCookie(jwtCookie, cookie).clearCookie(csrfCookie, cookie).sendStatus(204);
   });
   router.post("/auth/logout-all", async (_request, response) => {
     const claims: AuthClaims = response.locals.claims;
     await Employee.updateOne({ _id: claims.sub, authVersion: claims.version }, { $inc: { authVersion: 1 } });
+    await recordActivity(response.locals.employee, "Sign out everywhere", loginTime(claims));
     response.clearCookie(jwtCookie, cookie).clearCookie(csrfCookie, cookie).sendStatus(204);
   });
   mountExtendedRoutes(router, options.cloudinary, initialSecret);

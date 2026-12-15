@@ -7,9 +7,10 @@ import { EmployeeProfile } from "./employee-profile";
 import { Requests, can } from "./requests";
 import type { RequestPage } from "./requests";
 
+import { Payroll, MyPayslips, ActivityReport } from "./hr";
 import { Website } from "./website";
 
-type Page = "Initial passwords" | "Employee accounts" | "Website Management" | "Workforce" | "Roles" | "My profile" | RequestPage;
+type Page = "Employee activity" | "Payroll" | "My payslips" | "Initial passwords" | "Employee accounts" | "Website Management" | "Workforce" | "Roles" | "My profile" | RequestPage;
 type PermissionGroup = { module: string; actions: string[] };
 type Role = {
   key: string; name: string; description: string; category: string; scope: string;
@@ -157,6 +158,8 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
   const pages: Page[] = [
     ...(canViewWorkforce ? ["Workforce" as const] : []),
     ...(canProvision && !isSuperAdmin ? ["Employee accounts" as const] : []),
+    ...(employee.roleKey === "hr" ? ["Employee activity" as const, "Payroll" as const] : []),
+    ...(!isSuperAdmin ? ["My payslips" as const] : []),
     ...(isSuperAdmin ? ["Initial passwords" as const] : []),
     ...(canManageRoles ? ["Roles" as const] : []),
     ...(!isTL && (can(employee, "leave.create") || can(employee, "leave.view")) ? ["Leave requests" as const] : []),
@@ -322,6 +325,9 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
         {error && <p className="error" role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
         {!isSuperAdmin && page === pages[0] && <div style={{ marginBottom: "1rem" }}>{attendance}</div>}
+        {page === "Employee activity" && employee.roleKey === "hr" && <ActivityReport />}
+        {page === "Payroll" && employee.roleKey === "hr" && <Payroll />}
+        {page === "My payslips" && <MyPayslips />}
         {page === "Initial passwords" && isSuperAdmin && <InitialPasswords />}
         {page === "Website Management" && <Website />}
         {page === "Workforce" && isSuperAdmin && <section className="panel">

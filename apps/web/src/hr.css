@@ -1,0 +1,20 @@
+.sidebar { overflow-y: auto; }
+.hr-panel { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-content: start; }
+.hr-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .8rem; }
+.hr-controls label { flex: 1 1 12rem; min-width: 0; }
+.hr-controls input { min-height: 2.75rem; width: 100%; }
+.payroll-review { align-items: start; }
+.payroll-review:empty { display: none; }
+.payslip { border-top: 4px solid var(--orange); overflow-wrap: anywhere; }
+.payslip dl { display: block; margin: 0; }
+.payslip dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; padding: .8rem 0; border-top: 1px solid var(--border); }
+.payslip dd { margin: 0; font-variant-numeric: tabular-nums; }
+.payslip .net-pay { background: #e9f6f0; color: #14553a; padding-inline: .75rem; font-weight: 700; }
+.payslip button { justify-self: start; }
+@media print {
+  body:has(.payslip) { background: white; }
+  body:has(.payslip) *:not(:has(.payslip), .payslip, .payslip *) { display: none !important; }
+  body:has(.payslip) :has(.payslip) { display: block; padding: 0; margin: 0; }
+  .payslip button { display: none; }
+  .payslip { break-inside: avoid; }
+}

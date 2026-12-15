@@ -4,6 +4,7 @@ import { createApp } from "../app.ts";
 import { workforceRoutes } from "./routes.ts";
 import { jwtAuth } from "./jwt.ts";
 import { AuditLog, Attendance, Employee, LeaveRequest } from "./models.ts";
+import { Activity } from "./hr.ts";
 import { WorkforceRole } from "./management.ts";
 
 vi.mock("../rate-limit.ts", async importOriginal => ({
@@ -33,6 +34,7 @@ it("distinguishes signed-out startup from protected profile requests", async () 
 });
 
 async function employeeSession() {
+  vi.spyOn(Activity, "create").mockResolvedValue([]);
   const actor = new Employee({ ...identity, role: "employee", shift: { start: "09:00", end: "18:00" } });
   vi.spyOn(Employee, "findOne").mockResolvedValue(actor);
   const session = await jwtAuth(secret).issue(actor.id, 0);

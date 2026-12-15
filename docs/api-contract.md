@@ -9,6 +9,21 @@ Business routes are under `/api/v1`. Responses use `{ "data": ... }` on success 
 | GET /health/live | 200 when the API process is serving |
 | GET /health/ready | 200 when MongoDB responds and required indexes have initialized, otherwise 503 |
 
+## HR reports and payroll
+
+The built-in HR role can use the following routes under `/api/v1`. Employee activity and payroll CSV files are generated locally from the filtered report, including all pages. Times are in Asia/Kolkata. Sign-in history begins when the recording feature is deployed. Closing a tab and session expiry produce no explicit logout event.
+
+| Route | Behavior |
+| --- | --- |
+| GET /hr/activity?kind=sessions&month=YYYY-MM | Returns explicit login and logout events, including sign-out everywhere and password changes. |
+| GET /hr/activity?kind=attendance&month=YYYY-MM | Returns working time, breaks, check-in and checkout for the selected business month. |
+| GET /hr/payroll?month=YYYY-MM | Returns employee choices and the draft and issued register. |
+| PUT /hr/payroll | Saves a monthly draft for an employee object ID. Send revision 0 to create, or the last saved revision to edit. Input fields are basic, allowances, bonus and deductions in integer paise, plus an optional note. The API calculates gross and net. |
+| POST /hr/payroll/:id/issue | Pass the reviewed revision. Publishes that exact draft to the employee. A stale revision or previously issued slip returns 409. |
+| GET /payslips/me | Each authenticated employee can retrieve only their own issued payslips. |
+
+HR enters amounts manually. Issuing a payslip publishes it in the portal and does not initiate a payment, send email, or calculate statutory deductions. Issued records are locked against edits. Employees can print or save an individual payslip as PDF.
+
 ## Employee portal
 
 For an active shift, checkout and both sign-out endpoints require a nonblank `reason` of up to 300 characters before eight net working hours. Breaks do not count. Missing reasons return 409 with `EARLY_EXIT_REQUIRED`. Confirming sign-out with a reason closes the shift and any open break. The attendance record stores `earlyExitReason` for early departures. Normal sign-out after eight hours leaves attendance unchanged.

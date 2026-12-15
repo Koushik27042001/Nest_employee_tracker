@@ -57,6 +57,7 @@ const attendanceSchema = new Schema({
   status: { type: String, enum: ["working", "on-break", "checked-out"], required: true },
   breaks: { type: [breakSchema], default: [] },
 }, { timestamps: true });
+attendanceSchema.index({ businessDate: -1, checkedInAt: -1 });
 attendanceSchema.index({ employee: 1, businessDate: -1 }, { unique: true });
 attendanceSchema.index({ employee: 1, checkedOutAt: 1 }, {
   unique: true,

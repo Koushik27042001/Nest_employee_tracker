@@ -5,6 +5,7 @@ import { z } from "zod";
 import { createApp } from "./app.ts";
 import { createCloudinary } from "./cloudinary.ts";
 import { RateLimitCounter } from "./rate-limit.ts";
+import { Activity, Payslip } from "./workforce/hr.ts";
 import { WorkforceRole } from "./workforce/management.ts";
 import {
   AccountActivationToken, Announcement, Attendance, AttendanceCorrection, AuditLog, Campaign,
@@ -108,6 +109,7 @@ try {
     autoIndex: false,
   });
   await Promise.all([
+    Activity.createIndexes(), Payslip.createIndexes(),
     Employee.createIndexes(), Attendance.createIndexes(), JwtRevocation.createIndexes(), RateLimitCounter.createIndexes(),
     WorkforceRole.createIndexes(), WebsiteRecord.createIndexes(),
     AccountActivationToken.createIndexes(), PasswordResetToken.createIndexes(), AuditLog.createIndexes(),
