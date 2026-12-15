@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { api, apiUrl, message } from "./api";
+import { attachmentTypes, UploadField } from "./upload-field";
 import type { Employee } from "./api";
 
 export type RequestPage = "Leave requests" | "Support tickets";
@@ -26,6 +27,9 @@ export function Requests({ page, employee }: { page: RequestPage; employee: Empl
   const base = leave ? "/leaves" : "/tickets";
   const canCreate = can(employee, leave ? "leave.create" : "ticket.create");
   const canReviewLeave = leave && can(employee, "leave.view") && employee.scope !== "self";
+  const [file, setFile] = useState<File | null>(null);
+  const fileError = file && (!attachmentTypes.includes(file.type) || !file.size || file.size > 5 * 1024 * 1024)
+    ? "Choose a nonempty PDF, JPEG, or PNG up to 5 MB." : "";
   const [mine, setMine] = useState(false);
   const [records, setRecords] = useState<RecordSummary[] | null>(null);
   const [revision, setRevision] = useState(0);
@@ -48,11 +52,7 @@ export function Requests({ page, employee }: { page: RequestPage; employee: Empl
     if (busy) return;
     const form = event.currentTarget;
     const fields = new FormData(form);
-    const file = fields.get("attachment");
-    if (file instanceof File && file.size > 5 * 1024 * 1024) {
-      setError("Choose a file up to 5 MB.");
-      return;
-    }
+    if (fileError) return;
     const details = leave ? {
       leaveType: fields.get("leaveType"), startDate: fields.get("startDate"),
       endDate: fields.get("endDate"), reason: fields.get("reason"),
@@ -62,7 +62,7 @@ export function Requests({ page, employee }: { page: RequestPage; employee: Empl
     };
     const submission = new FormData();
     submission.set("details", JSON.stringify(details));
-    if (file instanceof File && file.name) submission.set("attachment", file);
+    if (file) submission.set("attachment", file);
     setBusy(true);
     setError("");
     setNotice("");
@@ -70,6 +70,7 @@ export function Requests({ page, employee }: { page: RequestPage; employee: Empl
       const { token } = await api<{ token: string }>("/auth/csrf-token");
       await api(base, submission, token);
       form.reset();
+      setFile(null);
       setNotice(leave ? "Leave request submitted." : "Support ticket submitted.");
       setRevision((value) => value + 1);
     } catch (failure) {
@@ -115,11 +116,16 @@ export function Requests({ page, employee }: { page: RequestPage; employee: Empl
           <label>Description<textarea name="description" required maxLength={5000} rows={4} /></label>
           <label className="request-checkbox"><input name="confidential" type="checkbox" /> Confidential ticket</label>
         </>}
-        <label>Supporting file (optional)
-          <input name="attachment" type="file" accept="application/pdf,image/jpeg,image/png" />
-          <span className="muted">One PDF, JPEG, or PNG, up to 5 MB.</span>
-        </label>
-        <button className="primary" disabled={busy}>{busy ? "Submitting…" : leave ? "Submit leave request" : "Submit ticket"}</button>
+        <div className="attachment-field">
+          <div className="attachment-heading">
+            <span>Supporting file <span className="muted">(optional)</span></span>
+            {file && <button type="button" disabled={busy} onClick={() => setFile(null)}>Remove file</button>}
+          </div>
+          <UploadField name="attachment" label="Choose a file or drop it here" hint="PDF, JPEG or PNG up to 5 MB"
+            file={file} onSelect={setFile} accept={attachmentTypes} disabled={busy} />
+          {fileError && <p className="error" role="alert">{fileError}</p>}
+        </div>
+        <button className="primary" disabled={busy || Boolean(fileError)}>{busy ? "Submitting…" : leave ? "Submit leave request" : "Submit ticket"}</button>
       </form>
     </section>}
     <section className="panel">

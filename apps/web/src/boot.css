@@ -69,20 +69,8 @@
   background: linear-gradient(90deg, transparent, #79e9ff, transparent);
   animation: nest-scan 1.7s ease-in-out infinite alternate;
 }
-.nest-signing::before {
-  content: "";
-  display: inline-block;
-  margin-right: .6em;
-  width: .9em;
-  height: .9em;
-  vertical-align: -.13em;
-  border: 2px solid currentColor;
-  border-right-color: transparent;
-  border-radius: 50%;
-  animation: nest-orbit .7s linear infinite;
-}
 @keyframes nest-orbit { to { transform: rotate(360deg) } }
 @keyframes nest-scan { to { transform: translateX(100%) } }
 @media (prefers-reduced-motion: reduce) {
-  .nest-core::before, .nest-core::after, .nest-boot i::after, .nest-signing::before { animation: none }
+  .nest-core::before, .nest-core::after, .nest-boot i::after { animation: none }
 }

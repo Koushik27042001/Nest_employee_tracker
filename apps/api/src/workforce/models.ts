@@ -53,6 +53,7 @@ const attendanceSchema = new Schema({
   businessDate: { type: String, required: true },
   checkedInAt: { type: Date, required: true },
   checkedOutAt: { type: Date, default: null },
+  earlyExitReason: { type: String, trim: true, maxlength: 300 },
   status: { type: String, enum: ["working", "on-break", "checked-out"], required: true },
   breaks: { type: [breakSchema], default: [] },
 }, { timestamps: true });

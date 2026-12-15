@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError, apiUrl, message } from "./api";
+import { UploadField } from "./upload-field";
 import type { Employee } from "./api";
 
 const dateFormat = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeZone: "UTC" });
@@ -77,18 +78,14 @@ export function EmployeeProfile({ employee, accountBusy, onUpdate, onUnauthentic
         {employee.role === "super-admin" && <span className="status" style={{ marginInlineStart: ".4rem" }}>Super Admin</span>}
       </div>
       <div className="photo-actions">
-        <label className={`secondary file-label${locked ? " disabled" : ""}`}>{saving === "photo" ? "Saving photo…" : "Upload photo"}
-          <input type="file" accept={photos.join(",")} disabled={locked} onChange={(event) => {
-            const selected = event.currentTarget.files?.[0];
-            event.currentTarget.value = "";
-            if (!selected) return;
+        <UploadField label={saving === "photo" ? "Saving photo..." : "Upload photo"}
+          hint="JPEG, PNG or WebP up to 2 MB" accept={photos} disabled={locked} onSelect={selected => {
             if (!photos.includes(selected.type) || selected.size > 2 * 1024 * 1024) {
               setFeedback({ type: "error", section: "photo", text: "Choose a JPEG, PNG, or WebP image up to 2 MB." });
               return;
             }
             void save("photo", "/profile/photo", "PUT", "Profile photo updated.", selected);
           }} />
-        </label>
         {employee.photoUpdatedAt && <button className="ghost" disabled={locked} onClick={() => void save("photo", "/profile/photo", "DELETE", "Profile photo removed.")}>Remove photo</button>}
       </div>
       {notice("photo")}

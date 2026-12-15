@@ -60,18 +60,22 @@ const breaks = await Promise.all([
 ]);
 assert.deepEqual(breaks.map(({ status }) => status).sort(), [201, 409]);
 await employee("/attendance/check-out", 409, {});
+await employee("/auth/logout", 409, {});
+await employee("/auth/logout-all", 409, {});
+assert.equal((await employee("/attendance/current", 200)).data.record.status, "on-break");
+await employee("/breaks/end", 200, {});
+await employee("/breaks/start", 201, { category: "Lunch Break" });
+await employee("/attendance/check-out", 409, { closeBreak: true });
+await employee("/attendance/check-out", 200, { closeBreak: true, reason: "Illness" });
+const attendance = (await employee("/attendance/me", 200)).data[0];
+assert.equal(attendance.status, "checked-out");
+assert.equal(attendance.earlyExitReason, "Illness");
 const revokedCookie = employee.cookieHeader();
 await employee("/auth/logout", 204, {});
 const revokedResponse = await fetch(`${api}/api/v1/auth/me`, { headers: { Cookie: revokedCookie } });
 assert.equal(revokedResponse.status, 401);
 await employee("/auth/csrf-token", 200);
 await employee("/auth/login", 200, { identifier, password });
-assert.equal((await employee("/attendance/current", 200)).data.record.status, "on-break");
-await employee("/breaks/end", 200, {});
-await employee("/breaks/start", 201, { category: "Lunch Break" });
-await employee("/attendance/check-out", 200, { closeBreak: true });
-const attendance = (await employee("/attendance/me", 200)).data[0];
-assert.equal(attendance.status, "checked-out");
 assert.ok(attendance.breaks.every(({ endedAt }) => Boolean(endedAt)));
 assert.ok(attendance.totals.net >= 0);
 

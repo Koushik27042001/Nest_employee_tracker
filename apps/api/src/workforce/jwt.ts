@@ -21,6 +21,7 @@ export interface Revocations {
   has(id: string): Promise<boolean>;
   add(id: string, seconds: number): Promise<void>;
 }
+export const loginTime = (claims: AuthClaims) => new Date((claims.absolute - absoluteSeconds) * 1000);
 export const nowSeconds = () => Math.floor(Date.now() / 1000);
 export const newCsrfToken = () => randomBytes(32).toString("hex");
 

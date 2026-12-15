@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { api, ApiError, message } from "./api";
 import type { Employee } from "./api";
 import { EmployeeAvatar, EmployeeProfile } from "./employee-profile";
+import { useEarlyExit } from "./early-exit";
 import { Management } from "./management";
 import { LoginIllustrations } from "./login-illustrations";
 import { Requests, can } from "./requests";
@@ -133,7 +134,7 @@ function SignIn({ onLogin }: { onLogin: (employee: Employee) => void }) {
           {notice && <p className="login-notice" role="status">{notice}</p>}
           <button className="login-submit" disabled={pending !== null}>
             {pending === "sign-in" && <span className="login-spinner" aria-hidden="true" />}
-            {pending === "sign-in" ? <span className="nest-signing">Signing in…</span> : <>Sign in<span aria-hidden="true">→</span></>}
+            {pending === "sign-in" ? "Signing in…" : <>Sign in<span aria-hidden="true">→</span></>}
           </button>
         </form>
       </div>
@@ -221,6 +222,15 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
   const active = record?.status === "working" || record?.status === "on-break";
   const currentBreak = record?.breaks.find((item) => !item.endedAt);
   const summary = totals(record, now);
+  const early = active && summary.net < 8 * 60 * 60 * 1000;
+  const exit = useEarlyExit();
+
+  function exitRequest(path: string) {
+    return { path, send: (reason: string) => {
+      if (path === "/attendance/check-out") void submit(path, { closeBreak: true, reason });
+      else void submit(path, { reason }, { signOut: true });
+    } };
+  }
 
   const refresh = useCallback(async () => {
     const version = ++requestVersion.current;
@@ -274,7 +284,7 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
       else await refresh();
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) onLogout();
-      else setError(message(cause));
+      else if (!exit.handleExitError(cause, exitRequest(path))) setError(message(cause));
     } finally {
       lock.current = false;
       setBusy(false);
@@ -282,6 +292,7 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
   }
 
   function requestSignOut(all = false) {
+    if (early) return exit.ask(exitRequest(all ? "/auth/logout-all" : "/auth/logout"));
     if (!snapshot || active || all) setConfirmation(all ? "logout-all" : "logout");
     else void submit("/auth/logout", {}, { signOut: true });
   }
@@ -302,6 +313,7 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
       <p className="muted">{!snapshot ? (error ? "Attendance could not be loaded." : "Loading attendance…") : record
         ? `Checked in at ${formatTimestamp(record.checkedInAt)}${record.checkedOutAt ? ` · Checked out at ${formatTimestamp(record.checkedOutAt)}` : ""}`
         : "Start attendance when your shift begins."}</p>
+      {early && <p className="muted">{clock(8 * 60 * 60 * 1000 - summary.net)} of work remaining. Breaks pause this timer. Leaving early requires a reason.</p>}
       <div className="actions">
         {!snapshot && error && <button className="secondary" disabled={busy} onClick={() => {
           setError("");
@@ -321,13 +333,14 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
         {currentBreak && <button className="primary" disabled={busy}
           onClick={() => void submit("/breaks/end")}>End break</button>}
         {active && <button className="secondary" disabled={busy} onClick={() => {
-          if (currentBreak) setConfirmation("checkout");
+          if (early) exit.ask(exitRequest("/attendance/check-out"));
+          else if (currentBreak) setConfirmation("checkout");
           else void submit("/attendance/check-out");
         }}>Check out</button>}
       </div>
     </section>
   );
-  const dialog = confirmation && <Confirmation title={confirmation === "checkout" ? "Check out and end break?" : "Confirm sign-out"}
+  const dialog = exit.dialog || confirmation && <Confirmation title={confirmation === "checkout" ? "Check out and end break?" : "Confirm sign-out"}
       onCancel={() => setConfirmation(null)}>
       <p>{confirmation === "checkout" ? "Your current break will end when you check out."
         : active ? "Your attendance will stay active unless you choose to check out." : "Your session will end."}</p>
@@ -419,7 +432,7 @@ function App() {
 
   useEffect(() => {
     let current = true;
-    api<Employee>("/auth/me").then((result) => {
+    api<Employee | null>("/auth/session").then((result) => {
       if (current) setEmployee(result);
     }).catch((cause: unknown) => {
       if (!current) return;

@@ -11,18 +11,24 @@ Business routes are under `/api/v1`. Responses use `{ "data": ... }` on success 
 
 ## Employee portal
 
+For an active shift, checkout and both sign-out endpoints require a nonblank `reason` of up to 300 characters before eight net working hours. Breaks do not count. Missing reasons return 409 with `EARLY_EXIT_REQUIRED`. Confirming sign-out with a reason closes the shift and any open break. The attendance record stores `earlyExitReason` for early departures. Normal sign-out after eight hours leaves attendance unchanged.
+
+Before check-in, signing out within eight hours of login requires a reason recorded in the audit log (409 with `LOGIN_REASON_REQUIRED` if omitted). Employees who already checked out for the business day or during the session can sign out without another reason. Super Admin is exempt.
+
 | Method and path | Request and response |
 | --- | --- |
 | GET /api/v1/auth/csrf-token | Returns a CSRF token. Pass it in `X-CSRF-Token` for requests that change state. |
 | POST /api/v1/auth/login | Accepts `identifier` and `password`. Returns the employee profile and a rotated CSRF token. |
 | GET /api/v1/admin/status | Returns the authenticated Super Admin’s identity and verification requirement. Regular employees receive 403. |
+| GET /api/v1/auth/session | Returns the signed-in profile or null when signed out. |
+| POST /api/v1/admin/initial-password/:id | Super Admin only. Returns available=false when no initial password can be shown. Successful lookups return available=true with credentials and are audited. |
 | GET /api/v1/auth/me | Returns the signed-in employee's profile and assigned shift. |
 | PATCH /api/v1/profile/contact | Updates the signed-in employee's `personalEmail`, `mobile`, and `emergencyContact`. Each field accepts null to clear it. |
 | PUT /api/v1/profile/photo | Accepts a JPEG, PNG, or WebP image up to 2 MB and returns the updated profile. |
 | GET /api/v1/profile/photo | Serves the signed-in employee's private WebP photo. |
 | DELETE /api/v1/profile/photo | Removes the signed-in employee's photo and returns the updated profile. |
-| POST /api/v1/auth/logout | Ends the current session and returns 204. |
-| POST /api/v1/auth/logout-all | Revokes the employee's current and other sessions and returns 204. |
+| POST /api/v1/auth/logout | Ends the current session and returns 204. Early exit rules apply. |
+| POST /api/v1/auth/logout-all | Revokes all sessions and returns 204. Early exit rules apply. |
 | POST /api/v1/auth/change-password | Accepts `currentPassword` and `newPassword`, revokes existing sessions, and returns 204. |
 | GET /api/v1/attendance/current | Returns the current shift record, business date and server time. |
 | GET /api/v1/attendance/overview | Returns the current shift record and recent attendance history in a single response. |

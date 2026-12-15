@@ -51,6 +51,15 @@ paths:
           description: Origin or CSRF validation failed
         '429':
           $ref: '#/components/responses/rateLimited'
+  /api/v1/auth/session:
+    get:
+      operationId: currentSession
+      security:
+        - {}
+        - jwtCookie: []
+      responses:
+        '200':
+          description: Signed-in employee profile or null when signed out
   /api/v1/auth/me:
     get:
       operationId: getMyProfile
@@ -182,11 +191,17 @@ paths:
   /api/v1/auth/logout:
     post:
       operationId: logout
+      requestBody:
+        $ref: '#/components/requestBodies/signOut'
       security:
         - jwtCookie: []
       parameters:
         - $ref: '#/components/parameters/csrf'
       responses:
+        '400':
+          description: Invalid reason
+        '409':
+          description: Early exit reason required or attendance changed
         '204':
           description: Session ended
         '401':
@@ -196,11 +211,17 @@ paths:
   /api/v1/auth/logout-all:
     post:
       operationId: logoutAll
+      requestBody:
+        $ref: '#/components/requestBodies/signOut'
       security:
         - jwtCookie: []
       parameters:
         - $ref: '#/components/parameters/csrf'
       responses:
+        '400':
+          description: Invalid reason
+        '409':
+          description: Early exit reason required or attendance changed
         '204':
           description: All employee sessions revoked
         '401':
@@ -297,6 +318,11 @@ paths:
               type: object
               additionalProperties: false
               properties:
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 300
+                  description: Required before eight net working hours
                 closeBreak:
                   type: boolean
       responses:
@@ -362,6 +388,19 @@ paths:
         '401':
           description: Sign-in required
 components:
+  requestBodies:
+    signOut:
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            properties:
+              reason:
+                type: string
+                minLength: 1
+                maxLength: 300
+                description: Required for early sign-out. Supplying a reason ends any open shift and break.
   responses:
     rateLimited:
       description: A shared API rate limit was exceeded

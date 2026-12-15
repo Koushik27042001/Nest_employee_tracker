@@ -104,7 +104,7 @@ async function verifySharedAuth(email) {
   await signIn("/auth/me", 200, undefined, options(first));
   await signIn("/admin/status", 403, undefined, options(second));
   const cookie = signIn.cookieHeader();
-  await signIn("/auth/logout", 204, {}, options(second));
+  await signIn("/auth/logout", 204, { reason: "Load test" }, options(second));
   const replay = await fetch(`${first}/api/v1/auth/me`, { headers: { Cookie: cookie }, signal: AbortSignal.timeout(5000) });
   assert.equal(replay.status, 401, "JWT revoked on one replica must be rejected by the other");
   await replay.text();
@@ -203,7 +203,7 @@ try {
   }));
   activeOrigins = [origins[1]];
   await stopReplica(replicas[0]);
-  await Promise.all(users.map(({ send }) => send("/attendance/check-out", 200, {})));
+  await Promise.all(users.map(({ send }) => send("/attendance/check-out", 200, { reason: "Load test" })));
   await Promise.all(users.map(({ send }) => send("/auth/logout", 204, {})));
 
   console.log("Both replicas enforced the same login quota and JWT revocations.");

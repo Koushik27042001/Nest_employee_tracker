@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { api, ApiError, message } from "./api";
 import type { Employee } from "./api";
+import { useEarlyExit } from "./early-exit";
 import { EmployeeProfile } from "./employee-profile";
 import { Requests, can } from "./requests";
 import type { RequestPage } from "./requests";
@@ -145,6 +146,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
   onLogout: () => void;
   onProfileUpdate: (employee: Employee) => void;
 }) {
+  const exit = useEarlyExit();
   const isSuperAdmin = employee.role === "super-admin";
   const canViewWorkforce = isSuperAdmin || employee.permissions?.includes("attendance.view");
   const canManageRoles = employee.permissions?.includes("role.manage") ?? isSuperAdmin;
@@ -244,7 +246,9 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       afterSuccess?.(result);
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) onLogout();
-      else setError(message(cause));
+      else if (!exit.handleExitError(cause, { path, send: reason => void submit(path, { reason }, method, success, form, afterSuccess) })) {
+        setError(message(cause));
+      }
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -296,6 +300,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
   }
 
   return <div className="workspace">
+    {exit.dialog}
     <aside className="sidebar">
       <div className="brand"><img src={`${import.meta.env.BASE_URL}NEST_India_Logo.svg`} width={1454} height={465} alt="NEST India" /></div>
       <nav aria-label="Management navigation">
@@ -501,7 +506,11 @@ function InitialPasswords() {
     setError("");
     try {
       const { token } = await api<{ token: string }>("/auth/csrf-token");
-      setCredentials(await api<InitialCredentials>("/admin/initial-password/" + encodeURIComponent(id), {}, token));
+      const result = await api<InitialCredentials & { available: true } | { available: false }>(
+        "/admin/initial-password/" + encodeURIComponent(id), {}, token,
+      );
+      if (result.available) setCredentials(result);
+      else setError("No initial password is available for this ID. Check the ID or use Forgot password on the sign-in page.");
     } catch (cause) {
       setError(message(cause));
     } finally {
@@ -510,14 +519,14 @@ function InitialPasswords() {
   }
   return <section className="panel profile">
     <h2>View a generated password</h2>
-    <p>Available for new accounts created by Super Admin until the employee changes or resets their password. Each lookup is logged.</p>
+    <p>Available for new accounts created by Super Admin until the employee changes or resets their password. Each successful lookup is logged.</p>
     <form onSubmit={lookup}>
-      <label>Employee ID<input required name="employeeId" pattern="[A-Za-z0-9][A-Za-z0-9\\-]{0,79}" disabled={busy} onChange={hide} /></label>
+      <label>Employee ID<input required name="employeeId" pattern={"[A-Za-z0-9][A-Za-z0-9\\-]{0,79}"} maxLength={80} disabled={busy} onChange={() => { hide(); setError(""); }} /></label>
       <button className="primary" disabled={busy}>Show initial password</button>
     </form>
     {error && <p role="alert">{error}</p>}
     {credentials && <div aria-live="polite">
-      <p>{credentials.employeeId} ? {credentials.email}</p>
+      <p>{credentials.employeeId} - {credentials.email}</p>
       <PasswordDisplay credentials={credentials} monitor hide={hide} />
     </div>}
   </section>;

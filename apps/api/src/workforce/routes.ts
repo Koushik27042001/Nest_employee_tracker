@@ -6,9 +6,9 @@ import { parse as parseCookie } from "cookie";
 import { json, Router } from "express";
 import { z } from "zod";
 import { employeeRateLimitKey, sharedRateLimit } from "../rate-limit.ts";
-import { csrfCookie, jwtAuth, jwtCookie, newCsrfToken, nowSeconds } from "./jwt.ts";
+import { loginTime, csrfCookie, jwtAuth, jwtCookie, newCsrfToken, nowSeconds } from "./jwt.ts";
 import type { AuthClaims, Revocations } from "./jwt.ts";
-import { AccountActivationToken, Attendance, Employee, PasswordResetToken } from "./models.ts";
+import { AccountActivationToken, Attendance, AuditLog, Employee, PasswordResetToken } from "./models.ts";
 import { mountManagementRoutes, workforceAccess } from "./management.ts";
 import { mountExtendedRoutes } from "./modules.ts";
 import { employeeProfile, mountProfileRoutes } from "./profile.ts";
@@ -28,7 +28,9 @@ const changePasswordInput = z.object({
 }).strict().refine((input) => input.currentPassword !== input.newPassword);
 const categories = ["Lunch Break", "Tea Break", "Short Break", "Personal Break", "Washroom Break", "Emergency Break", "Technical Break", "Other"] as const;
 const breakInput = z.object({ category: z.enum(categories) }).strict();
-const checkoutInput = z.object({ closeBreak: z.boolean().optional() }).strict();
+const exitInput = z.object({ reason: z.string().trim().min(1).max(300).optional() }).strict();
+const checkoutInput = exitInput.extend({ closeBreak: z.boolean().optional() });
+const fullShift = 8 * 60 * 60 * 1000;
 const dummyHash = bcrypt.hashSync(newCsrfToken(), 12);
 
 function error(status: number, code: string, message: string) {
@@ -39,6 +41,36 @@ const invalid = error(400, "VALIDATION_ERROR", "Check the submitted fields and t
 const unauthorized = error(401, "UNAUTHENTICATED", "Sign in to continue.");
 
 const attendanceProjection = "-employee -__v -createdAt -updatedAt";
+
+async function finishShift(employee: InstanceType<typeof Employee>, input: z.infer<typeof checkoutInput>, logout?: AuthClaims) {
+  const record = await Attendance.findOne({ employee: employee.id, checkedOutAt: null });
+  const now = new Date();
+  if (!record) {
+    if (!logout) return conflict;
+    const login = loginTime(logout);
+    if (now.getTime() - login.getTime() >= fullShift || await Attendance.exists({
+      employee: employee.id, checkedOutAt: { $ne: null },
+      $or: [{ businessDate: businessDate(now, employee.shift!) }, { checkedOutAt: { $gte: login } }],
+    })) return;
+    if (!input.reason) return error(409, "LOGIN_REASON_REQUIRED", "Give a reason to sign out before checking in.");
+    await AuditLog.create({ actorId: employee.employeeId, action: "employee.early-sign-out",
+      resourceType: "session", details: { reason: input.reason, login } });
+    return;
+  }
+  const early = attendanceTotals(record, now).net < fullShift;
+  // A confirmed early sign-out still requests checkout if the clock crossed eight hours.
+  if (logout && !early && !input.reason) return;
+  if (!input.closeBreak && record.status === "on-break") return conflict;
+  if (early && !input.reason) return error(409, "EARLY_EXIT_REQUIRED", "Give a reason to leave before eight working hours.");
+  const result = await Attendance.updateOne({
+    _id: record._id, employee: employee.id, checkedOutAt: null, updatedAt: record.updatedAt,
+  }, { $set: {
+    checkedOutAt: now, status: "checked-out",
+    ...(early ? { earlyExitReason: input.reason } : {}),
+    ...(record.status === "on-break" ? { "breaks.$[active].endedAt": now } : {}),
+  } }, record.status === "on-break" ? { arrayFilters: [{ "active.endedAt": null }] } : {});
+  if (!result.modifiedCount) return conflict;
+}
 
 function recentAttendance(employeeId: string) {
   return Attendance.find({ employee: employeeId })
@@ -175,19 +207,22 @@ export function workforceRoutes(options: {
     response.clearCookie("nest.sid", cookie);
     response.json({ data: { employee: { ...employeeProfile(employee), ...await workforceAccess(employee) }, token: issued.csrf } });
   });
-  router.post("/auth/logout", async (_request, response) => {
-    const claims: AuthClaims | null = response.locals.claims;
-    if (claims) await options.revocations.add(claims.jti, Math.max(1, claims.absolute - nowSeconds()));
+  router.post("/auth/logout", (_request, response, next) => {
+    if (response.locals.claims) return next();
     response.clearCookie(jwtCookie, cookie).clearCookie(csrfCookie, cookie).sendStatus(204);
   });
   router.use(async (request, response, next) => {
     const claims: AuthClaims | null = response.locals.claims;
-    if (!claims || await options.revocations.has(claims.jti)) {
-      return response.status(unauthorized.status).json(unauthorized.body);
-    }
-    const employee = await Employee.findOne({ _id: claims.sub, active: true, authVersion: claims.version });
-    if (!employee || (employee.role === "super-admin" && (!claims.adminVerified || !matchesSuperAdmin(options.superAdmin, employee)))) {
-      return response.status(unauthorized.status).json(unauthorized.body);
+    const signedOut = () => request.method === "GET" && /^\/auth\/session\/?$/iu.test(request.path)
+      ? response.json({ data: null })
+      : response.status(unauthorized.status).json(unauthorized.body);
+    if (!claims) return signedOut();
+    const [revoked, employee] = await Promise.all([
+      options.revocations.has(claims.jti),
+      Employee.findOne({ _id: claims.sub, active: true, authVersion: claims.version }),
+    ]);
+    if (revoked || !employee || (employee.role === "super-admin" && (!claims.adminVerified || !matchesSuperAdmin(options.superAdmin, employee)))) {
+      return signedOut();
     }
     response.locals.employee = employee;
     if (request.method === "GET" && auth.shouldRenew(claims)) {
@@ -200,7 +235,7 @@ export function workforceRoutes(options: {
     keyGenerator: employeeRateLimitKey,
     skip: (request) => ["GET", "HEAD", "OPTIONS"].includes(request.method),
   }));
-  router.get("/auth/me", async (_request, response) => {
+  router.get(["/auth/session", "/auth/me"], async (_request, response) => {
     const employee: InstanceType<typeof Employee> = response.locals.employee;
     response.json({ data: { ...employeeProfile(employee), ...await workforceAccess(employee) } });
   });
@@ -241,6 +276,19 @@ export function workforceRoutes(options: {
     const replacement = await bcrypt.hash(input.data.newPassword, 12);
     const updated = await Employee.updateOne(filter, { $set: { passwordHash: replacement }, $unset: { initialPasswordNonce: 1 }, $inc: { authVersion: 1 } });
     if (!updated.modifiedCount) return response.status(unauthorized.status).json(unauthorized.body);
+    response.clearCookie(jwtCookie, cookie).clearCookie(csrfCookie, cookie).sendStatus(204);
+  });
+  router.post(["/auth/logout", "/auth/logout-all"], async (request, response, next) => {
+    if (response.locals.employee.role === "super-admin") return next();
+    const input = exitInput.safeParse(request.body ?? {});
+    if (!input.success) return response.status(invalid.status).json(invalid.body);
+    const problem = await finishShift(response.locals.employee, { ...input.data, closeBreak: true }, response.locals.claims);
+    if (problem) return response.status(problem.status).json(problem.body);
+    next();
+  });
+  router.post("/auth/logout", async (_request, response) => {
+    const claims: AuthClaims = response.locals.claims;
+    await options.revocations.add(claims.jti, Math.max(1, claims.absolute - nowSeconds()));
     response.clearCookie(jwtCookie, cookie).clearCookie(csrfCookie, cookie).sendStatus(204);
   });
   router.post("/auth/logout-all", async (_request, response) => {
@@ -316,16 +364,8 @@ export function workforceRoutes(options: {
   router.post("/attendance/check-out", async (request, response) => {
     const input = checkoutInput.safeParse(request.body ?? {});
     if (!input.success) return response.status(invalid.status).json(invalid.body);
-    const now = new Date();
-    const current = { employee: response.locals.employee.id, checkedOutAt: null };
-    const result = input.data.closeBreak ?
-      await Attendance.updateOne(current, {
-        $set: { checkedOutAt: now, status: "checked-out", "breaks.$[active].endedAt": now },
-      }, { arrayFilters: [{ "active.endedAt": null }] }) :
-      await Attendance.updateOne({ ...current, status: "working" }, {
-        $set: { checkedOutAt: now, status: "checked-out" },
-      });
-    if (!result.modifiedCount) return response.status(conflict.status).json(conflict.body);
+    const problem = await finishShift(response.locals.employee, input.data);
+    if (problem) return response.status(problem.status).json(problem.body);
     response.json({ data: { status: "checked-out" } });
   });
   return router;

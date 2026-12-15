@@ -207,15 +207,15 @@ export function mountManagementRoutes(router: Router, secret?: string) {
     const employeeId = String(request.params.id).trim().toUpperCase();
     const employee = await Employee.findOne({ ...pending, employeeId }).select("+initialPasswordNonce +passwordHash");
     const nonce = employee?.initialPasswordNonce;
-    const unavailable = { error: { code: "UNAVAILABLE", message: "No initial password is available for this employee ID." } };
-    if (!employee || !secret || !nonce) return response.status(404).json(unavailable);
+    const unavailable = { data: { available: false } };
+    if (!employee || !secret || !nonce) return response.json(unavailable);
     const password = initialPassword(secret, employeeId, nonce);
-    if (!await bcrypt.compare(password, employee.passwordHash)) return response.status(404).json(unavailable);
+    if (!await bcrypt.compare(password, employee.passwordHash)) return response.json(unavailable);
     await AuditLog.create({ actorId: response.locals.employee.employeeId, action: "employee.initial-password.view",
       resourceType: "employee", resourceId: employeeId });
     if (!await Employee.exists({ ...pending, _id: employee._id, initialPasswordNonce: nonce }))
-      return response.status(404).json(unavailable);
-    response.json({ data: { employeeId, email: employee.email, password } });
+      return response.json(unavailable);
+    response.json({ data: { available: true, employeeId, email: employee.email, password } });
   });
   router.get("/management/workforce", requirePermission("employee.view"), async (request, response) => {
     const actor: InstanceType<typeof Employee> = response.locals.employee;

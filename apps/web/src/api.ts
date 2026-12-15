@@ -31,18 +31,33 @@ export function apiUrl(path: string) {
   return `${import.meta.env.VITE_API_ORIGIN ?? ""}/api/v1${path}`;
 }
 
+async function read(path: string, options: RequestInit) {
+  const retries = path === "/auth/session" ? 2 : 1;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(apiUrl(path), { ...options, signal: AbortSignal.timeout(15000) });
+      if (attempt === retries || ![502, 503, 504].includes(response.status)) return response;
+      await response.body?.cancel();
+    } catch (cause) {
+      if (attempt === retries) throw cause;
+    }
+    await new Promise(resolve => setTimeout(resolve, 500 * 3 ** attempt));
+  }
+}
+
 export async function api<T>(path: string, body?: object, token?: string, method = body === undefined ? "GET" : "POST"): Promise<T> {
   const binary = body instanceof Blob;
   const multipart = body instanceof FormData;
   const headers = new Headers();
   if (token) headers.set("X-CSRF-Token", token);
   if (body !== undefined && !multipart) headers.set("Content-Type", binary ? body.type : "application/json");
-  const response = await fetch(apiUrl(path), {
+  const options: RequestInit = {
     credentials: "include",
     method,
     headers,
     body: body === undefined || binary || multipart ? body : JSON.stringify(body),
-  });
+  };
+  const response = method === "GET" ? await read(path, options) : await fetch(apiUrl(path), options);
   if (response.status === 204) return undefined as T;
   let result;
   try {

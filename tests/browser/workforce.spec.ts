@@ -26,10 +26,12 @@ test("employee restores attendance and manages a private profile", async ({ page
   await page.reload();
   await expect(page.getByRole("button", { name: "End break" })).toBeVisible();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Sign out", exact: true }).click();
-  await signIn();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Check out and sign out" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByRole("button", { name: "End break" })).toBeVisible();
   await page.getByRole("button", { name: "Check out", exact: true }).click();
+  await dialog.getByLabel("Reason for leaving early").fill("Illness");
   await page.getByRole("dialog").getByRole("button", { name: "Check out", exact: true }).click();
   await expect(page.getByText("Checked out", { exact: true }).first()).toBeVisible();
   await page.getByRole("button", { name: "My breaks" }).click();

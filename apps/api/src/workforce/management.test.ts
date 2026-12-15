@@ -100,7 +100,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
       expect(audit).toHaveBeenCalledTimes(1);
       expect(JSON.stringify(audit.mock.calls)).not.toContain(result.body.data.password);
       stored.initialPasswordNonce = undefined;
-      await request(app).post(url).send({}).expect(404);
+      await request(app).post(url).send({}).expect(200, { data: { available: false } });
     } finally {
       vi.restoreAllMocks();
     }
