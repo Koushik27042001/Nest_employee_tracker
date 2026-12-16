@@ -81,6 +81,25 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     }
   });
 
+  it("stores an active in-scope reporting manager on a new account", async () => {
+    const manager = new Employee({
+      employeeId: "NEST-MGT-0001", workforceRole: "hr", department: "Operations", team: "Support",
+      shift: { name: "General", start: "09:00", end: "18:00" },
+    });
+    const findOne = vi.spyOn(Employee, "findOne").mockReturnValue({
+      select: vi.fn().mockResolvedValue(manager),
+    } as never);
+    const create = vi.spyOn(Employee, "create").mockResolvedValueOnce(new Employee(account) as never);
+    try {
+      await request(appFor("super-admin")).post("/admin/employees")
+        .send({ ...account, reportingManager: "nest-mgt-0001" }).expect(201);
+      expect(create.mock.calls[0][0]).toMatchObject({ reportingManager: "NEST-MGT-0001" });
+    } finally {
+      findOne.mockRestore();
+      create.mockRestore();
+    }
+  });
+
   it("only reveals pending generated passwords to Super Admin and records each view", async () => {
     const app = appFor("super-admin");
     const create = vi.spyOn(Employee, "create").mockResolvedValueOnce(new Employee(account) as never);
@@ -212,6 +231,27 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     }
   });
 
+  it("offers only active management employees as reporting-manager choices", async () => {
+    const hr = appFor("employee", "hr");
+    const keys = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue(["custom-manager"] as never);
+    const query = {
+      select: vi.fn().mockReturnThis(), sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue([]),
+    };
+    const find = vi.spyOn(Employee, "find").mockReturnValue(query as never);
+    try {
+      await request(hr).get("/employees/reporting-managers").expect(200);
+      expect(find.mock.calls[0][0]).toMatchObject({
+        archived: { $ne: true }, role: "employee", active: true,
+        workforceRole: { $in: expect.arrayContaining(["hr", "team-leader", "custom-manager"]) },
+      });
+      expect(query.select).toHaveBeenCalledWith("employeeId name department team");
+    } finally {
+      keys.mockRestore();
+      find.mockRestore();
+    }
+  });
+
   it("limits employee detail access to the assigned team and keeps payroll and tickets HR-only", async () => {
     const tl = appFor("employee", "team-leader");
     const keys = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue([] as never);
@@ -253,6 +293,38 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
       tickets.mockRestore();
       activity.mockRestore();
       keys.mockRestore();
+    }
+  });
+
+  it("lets HR change an employee's reporting manager and stores the canonical employee ID", async () => {
+    const hr = appFor("employee", "hr");
+    const target = new Employee({
+      employeeId: "NEST-AGT-0012", name: "Managed Employee", email: "managed@example.org",
+      department: "Operations", team: "Support", workforceRole: "calling-agent",
+      shift: { name: "Day", start: "09:00", end: "18:00" },
+    });
+    const manager = new Employee({
+      employeeId: "NEST-MGT-0012", name: "Manager", email: "manager@example.org",
+      department: "Operations", team: "Support", workforceRole: "hr",
+      shift: { name: "Day", start: "09:00", end: "18:00" },
+    });
+    const findOne = vi.spyOn(Employee, "findOne")
+      .mockReturnValueOnce({ select: vi.fn().mockResolvedValue(target) } as never)
+      .mockReturnValueOnce({ select: vi.fn().mockResolvedValue(manager) } as never);
+    const update = vi.spyOn(Employee, "findOneAndUpdate").mockResolvedValue(target as never);
+    const audit = vi.spyOn(AuditLog, "create").mockResolvedValue([] as never);
+    try {
+      await request(hr).put("/employees/nest-agt-0012").send({ reportingManager: "nest-mgt-0012" }).expect(200);
+      expect(update).toHaveBeenCalledWith(
+        { archived: { $ne: true }, role: { $ne: "super-admin" }, employeeId: "NEST-AGT-0012" },
+        { $set: { reportingManager: "NEST-MGT-0012" } },
+        { new: true, runValidators: true },
+      );
+      expect(audit).toHaveBeenCalled();
+    } finally {
+      findOne.mockRestore();
+      update.mockRestore();
+      audit.mockRestore();
     }
   });
 

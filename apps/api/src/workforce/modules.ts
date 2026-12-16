@@ -5,7 +5,8 @@ import { z } from "zod";
 import type { Cloudinary } from "../cloudinary.ts";
 import { attachmentBody, readSubmission, saveSubmission, sendAttachment, uploadAttachment } from "./attachments.ts";
 import {
-  assignableRole, employeeTextSearch, mayDelegateRole, provisionEmployee, rosterEmployees, scopedEmployees, workforceAccess,
+  activeManagementRoleKeys, assignableRole, employeeTextSearch, mayDelegateRole, provisionEmployee, rosterEmployees,
+  resolveReportingManager, scopedEmployees, workforceAccess,
 } from "./management.ts";
 import { Activity, Payslip } from "./hr.ts";
 import {
@@ -98,7 +99,7 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
     department: z.string().trim().min(1).max(120),
     team: z.string().trim().min(1).max(120),
     designation: z.string().trim().max(100).optional(),
-    reportingManager: z.string().trim().max(120).optional(),
+    reportingManager: z.string().trim().max(80).nullable().optional(),
     joiningDate: z.iso.date().optional(),
     employmentType: z.enum(["Full-time", "Part-time", "Contract", "Internship"]).optional(),
     workMode: z.enum(["On-site", "Hybrid", "Remote"]).optional(),
@@ -130,6 +131,16 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
       Employee.countDocuments(match as never),
     ]);
     response.json({ data: { rows: rows.slice(0, pageSize), total, page, pageSize, hasNext: rows.length > pageSize } });
+  });
+
+  router.get("/employees/reporting-managers", requirePermission("employee.view"), async (_request, response) => {
+    const actor = response.locals.employee;
+    const access = await workforceAccess(actor);
+    const roleKeys = await activeManagementRoleKeys();
+    const managers = await Employee.find({
+      ...scopedEmployees(actor, access.scope), role: "employee", active: true, workforceRole: { $in: roleKeys },
+    }).select("employeeId name department team").sort({ name: 1 }).limit(500).lean();
+    response.json({ data: managers });
   });
 
   router.get("/employees/:employeeId/details", requirePermission("employee.view"), async (request, response) => {
@@ -199,9 +210,14 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
       (workforceRole !== "calling-agent" && (!access.permissions.includes("employee.assign") || !mayDelegateRole(access, role))))) {
       return response.status(403).json({ error: { code: "FORBIDDEN", message: "The employee or role is outside your access." } });
     }
+    const reportingManager = await resolveReportingManager(actor, access.scope, account.reportingManager);
+    if (!reportingManager.valid) return response.status(400).json({
+      error: { code: "INVALID_REPORTING_MANAGER", message: "Choose an active management employee within your access scope." },
+    });
     try {
       const credentials = await provisionEmployee({
-        ...account, shift: { name: "General shift", start: "09:00", end: "18:00" },
+        ...account, reportingManager: reportingManager.employeeId ?? undefined,
+        shift: { name: "General shift", start: "09:00", end: "18:00" },
       }, workforceRole, actor.role === "super-admin" ? initialSecret : undefined);
       audit(request, "employee.create", "employee", credentials.employeeId);
       response.status(201).json({ data: { ...account, ...credentials, workforceRole, roleName: role.name, active: true, activationRequired: false } });
@@ -223,9 +239,32 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
         (scope === "team" && input.data.team && input.data.team !== actor.team))) {
       return response.status(403).json({ error: { code: "FORBIDDEN", message: "The requested change is outside your access." } });
     }
+    const employeeId = String(request.params.employeeId).trim().toUpperCase();
+    const person = await Employee.findOne({
+      ...scopedEmployees(actor, scope), employeeId, role: { $ne: "super-admin" },
+    }).select("employeeId department team");
+    if (!person) return response.status(404).json({ error: { code: "EMPLOYEE_NOT_FOUND", message: "Employee not found." } });
+    const updateFields = { ...input.data };
+    let clearReportingManager = false;
+    if (input.data.reportingManager !== undefined) {
+      const reportingManager = await resolveReportingManager(
+        actor, scope, input.data.reportingManager, person.employeeId,
+      );
+      if (!reportingManager.valid) return response.status(400).json({
+        error: { code: "INVALID_REPORTING_MANAGER", message: "Choose an active management employee within your access scope." },
+      });
+      if (reportingManager.employeeId) updateFields.reportingManager = reportingManager.employeeId;
+      else {
+        delete updateFields.reportingManager;
+        clearReportingManager = true;
+      }
+    }
     const employee = await Employee.findOneAndUpdate(
-      { ...scopedEmployees(actor, scope), employeeId: String(request.params.employeeId).toUpperCase(), role: { $ne: "super-admin" } },
-      { $set: input.data }, { new: true, runValidators: true },
+      { ...scopedEmployees(actor, scope), employeeId, role: { $ne: "super-admin" } },
+      {
+        ...(Object.keys(updateFields).length ? { $set: updateFields } : {}),
+        ...(clearReportingManager ? { $unset: { reportingManager: "" } } : {}),
+      }, { new: true, runValidators: true },
     );
     if (!employee) return response.status(404).json({ error: { code: "EMPLOYEE_NOT_FOUND", message: "Employee not found." } });
     audit(request, "employee.update", "employee", employee.employeeId);

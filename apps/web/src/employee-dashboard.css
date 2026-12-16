@@ -198,6 +198,14 @@
 .employee-details { display: grid; gap: 1.1rem; margin-top: 1rem; }
 .employee-details section h3 { margin-bottom: .65rem; color: #27465e; font-size: .92rem; }
 .employee-details .profile-grid { margin-top: .8rem; }
+.manager-assignment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: .65rem;
+  margin-top: 1rem;
+}
+.manager-assignment label { min-width: 0; }
 
 @keyframes employee-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes employee-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-9px); } }
@@ -209,6 +217,7 @@
   .employee-welcome { align-items: start; flex-direction: column; }
   .employee-clock { justify-items: start; width: 100%; }
   .employee-quick-grid { grid-template-columns: minmax(0, 1fr); }
+  .manager-assignment { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
   .employee-workspace *, .employee-workspace *::before, .employee-workspace *::after {

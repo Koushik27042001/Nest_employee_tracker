@@ -56,12 +56,14 @@ Before check-in, signing out within eight hours of login requires a reason recor
 | GET /api/v1/management/attendance | Returns a scoped, paginated workforce attendance roster. Supports date, employee ID, name/email search, department, team and status filters; requires `attendance.view`. |
 | GET /api/v1/management/workforce | Returns a scoped employee roster; requires `employee.view`. |
 | GET /api/v1/employees?page=&search=&department=&team=&status= | Returns a paginated employee directory filtered within the caller's access scope, including a `hasNext` pagination flag; requires `employee.view`. |
+| GET /api/v1/employees/reporting-managers | Returns active management employees available as reporting-manager choices within the caller's scope; requires `employee.view`. |
 | GET /api/v1/employees/{employeeId}/details | Returns the employee profile and attendance history within the caller's access scope. HR and Super Admin also receive payroll, support-ticket and account-activity records. Reads are audited. |
 | GET /api/v1/admin/roles | Returns built-in role templates and configured custom roles; requires `role.manage`. |
 | GET /api/v1/admin/permissions | Returns the module/action permission catalog supported by the API; requires `role.manage`. |
 | POST /api/v1/admin/roles | Creates a custom role with category, permissions and access scope. Custom role creation is Super Admin-only. |
 | PUT /api/v1/admin/employees/{employeeId}/role | Assigns a role and revokes existing sessions for that employee. Assignments cannot grant access beyond the actor's permissions or scope. |
-| POST /api/v1/admin/employees | Super Admin creates an active agent or management employee with an assigned role and shift. The response includes the initial password, which the API returns only at creation. |
+| POST /api/v1/admin/employees | Creates an active employee with an assigned role, shift and optional `reportingManager` employee ID. The manager must be active, have a management role and be within the creator's scope. Super Admin also receives the initial password, which the API returns only at creation. |
+| PUT /api/v1/employees/{employeeId} | Updates employee details, including setting or clearing `reportingManager`; the manager must be active, in scope and not the employee being updated. |
 
 ## Employee and management expansion
 

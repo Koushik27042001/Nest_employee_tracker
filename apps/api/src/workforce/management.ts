@@ -73,6 +73,7 @@ const employeeAccountInput = z.object({
   roleKey: z.string().min(1).max(80),
   department: z.string().trim().min(1).max(120),
   team: z.string().trim().min(1).max(120),
+  reportingManager: z.string().trim().max(80).nullable().optional(),
   shift: z.object({
     name: z.string().trim().min(1).max(120),
     start: timeOfDay,
@@ -196,6 +197,28 @@ export async function assignableRole(key: string) {
   const template = templates.find((role) => role.key === key);
   if (template) return { ...template, permissions: [...permissions[template.key]] };
   return WorkforceRole.findOne({ key, status: "active" }).lean();
+}
+
+export async function activeManagementRoleKeys() {
+  const builtIn = templates.filter((role) => role.category === "management").map((role) => role.key);
+  const custom = await WorkforceRole.distinct("key", { category: "management", status: "active" });
+  return [...new Set([...builtIn, ...custom])];
+}
+
+export async function resolveReportingManager(
+  actor: InstanceType<typeof Employee>, scope: string, value: string | null | undefined, targetEmployeeId?: string,
+) {
+  const employeeId = value?.trim().toUpperCase();
+  if (!employeeId) return { valid: true as const, employeeId: null };
+  const manager = await Employee.findOne({
+    ...scopedEmployees(actor, scope), employeeId, active: true, role: "employee",
+  }).select("employeeId workforceRole");
+  if (!manager || manager.employeeId === targetEmployeeId) return { valid: false as const };
+  const access = await workforceAccess(manager);
+  if (access.roleCategory !== "management" || !await assignableRole(access.roleKey)) {
+    return { valid: false as const };
+  }
+  return { valid: true as const, employeeId: manager.employeeId };
 }
 
 // A per-account nonce is removed atomically with any replacement of the bcrypt hash.
@@ -389,8 +412,14 @@ export function mountManagementRoutes(router: Router, secret?: string) {
     if (!allowed) {
       return response.status(403).json({ error: { code: "FORBIDDEN", message: "You cannot issue credentials for this role." } });
     }
+    const reportingManager = await resolveReportingManager(actor, access.scope, account.reportingManager);
+    if (!reportingManager.valid) return response.status(400).json({
+      error: { code: "INVALID_REPORTING_MANAGER", message: "Choose an active management employee within your access scope." },
+    });
     try {
-      const credentials = await provisionEmployee(account, roleKey, response.locals.employee.role === "super-admin" ? secret : undefined);
+      const credentials = await provisionEmployee({
+        ...account, reportingManager: reportingManager.employeeId ?? undefined,
+      }, roleKey, response.locals.employee.role === "super-admin" ? secret : undefined);
       return response.status(201).json({ data: { ...credentials, roleName: role.name } });
     } catch (error) {
       if (!isDuplicate(error)) throw error;

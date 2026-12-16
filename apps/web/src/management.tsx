@@ -25,6 +25,9 @@ type EmployeeRow = {
   employeeId: string; name: string; email: string; department: string; team: string;
   designation?: string; active: boolean;
 };
+type ReportingManagerOption = {
+  employeeId: string; name: string; department: string; team: string;
+};
 type EmployeeDirectory = { rows: EmployeeRow[]; total: number; page: number; pageSize: number; hasNext: boolean };
 type EmployeeDetails = {
   employee: Employee & {
@@ -112,8 +115,17 @@ function RoleCard({ role }: { role: Role }) {
   </article>;
 }
 
-function EmployeeDetailsPanel({ details }: { details: EmployeeDetails }) {
+function EmployeeDetailsPanel({ details, managers, canUpdate, busy, onSaveReportingManager }: {
+  details: EmployeeDetails;
+  managers: ReportingManagerOption[];
+  canUpdate: boolean;
+  busy: boolean;
+  onSaveReportingManager: (employeeId: string, managerId: string) => void;
+}) {
   const person = details.employee;
+  const currentManager = managers.find((manager) => manager.employeeId === person.reportingManager);
+  const [managerId, setManagerId] = useState(person.reportingManager ?? "");
+  useEffect(() => setManagerId(person.reportingManager ?? ""), [person.employeeId, person.reportingManager]);
   return <section className="panel employee-details" aria-labelledby="employee-details-title">
     <div className="section-heading">
       <div><h2 id="employee-details-title">{person.name} · {person.employeeId}</h2>
@@ -128,11 +140,28 @@ function EmployeeDetailsPanel({ details }: { details: EmployeeDetails }) {
           <div><dt>Mobile</dt><dd>{person.mobile || "—"}</dd></div>
           <div><dt>Emergency contact</dt><dd>{person.emergencyContact ? `${person.emergencyContact.name} · ${person.emergencyContact.phone}` : "—"}</dd></div>
           <div><dt>Designation</dt><dd>{person.designation || "—"}</dd></div>
-          <div><dt>Reporting manager</dt><dd>{person.reportingManager || "—"}</dd></div>
+          <div><dt>Reporting manager</dt><dd>{currentManager
+            ? `${currentManager.name} · ${currentManager.employeeId}` : person.reportingManager || "Not assigned"}</dd></div>
           <div><dt>Joining date</dt><dd>{person.joiningDate || "—"}</dd></div>
           <div><dt>Employment type / work mode</dt><dd>{[person.employmentType, person.workMode].filter(Boolean).join(" · ") || "—"}</dd></div>
           <div><dt>Shift</dt><dd>{person.shift.name} · {person.shift.start}–{person.shift.end} IST</dd></div>
         </dl>
+        {canUpdate && <form className="manager-assignment" onSubmit={(event) => {
+          event.preventDefault();
+          onSaveReportingManager(person.employeeId, managerId);
+        }}>
+          <label>Change reporting manager<select value={managerId} disabled={busy}
+            onChange={(event) => setManagerId(event.target.value)}>
+            <option value="">No reporting manager</option>
+            {managerId && !managers.some((manager) => manager.employeeId === managerId) &&
+              <option value={managerId}>{managerId} (current)</option>}
+            {managers.filter((manager) => manager.employeeId !== person.employeeId).map((manager) =>
+              <option key={manager.employeeId} value={manager.employeeId}>
+                {manager.employeeId} · {manager.name} · {manager.department} / {manager.team}
+              </option>)}
+          </select></label>
+          <button className="secondary" disabled={busy || managerId === (person.reportingManager ?? "")}>Save manager</button>
+        </form>}
       </section>
       {details.sections.attendance && <section>
         <h3>Attendance · latest 31 days</h3>
@@ -268,6 +297,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
   const [rosterPage, setRosterPage] = useState(1);
   const [employeeDirectory, setEmployeeDirectory] = useState<EmployeeDirectory | null>(null);
   const [employeePage, setEmployeePage] = useState(1);
+  const [reportingManagers, setReportingManagers] = useState<ReportingManagerOption[]>([]);
   const [directorySearch, setDirectorySearch] = useState("");
   const [directoryDepartment, setDirectoryDepartment] = useState("");
   const [directoryTeam, setDirectoryTeam] = useState("");
@@ -365,6 +395,22 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
     employeePage, appliedSearch, appliedDirectoryDepartment, appliedDirectoryTeam, appliedDirectoryStatus, selectedEmployeeId,
     appliedAttendanceSearch, revision, onLogout]);
 
+  useEffect(() => {
+    if (page !== "Employees" && page !== "Employee accounts") {
+      setReportingManagers([]);
+      return;
+    }
+    let active = true;
+    void api<ReportingManagerOption[]>("/employees/reporting-managers").then((managers) => {
+      if (active) setReportingManagers(managers);
+    }).catch((cause: unknown) => {
+      if (!active) return;
+      if (cause instanceof ApiError && cause.status === 401) onLogout();
+      else setError(message(cause));
+    });
+    return () => { active = false; };
+  }, [page, onLogout]);
+
   async function submit<T>(
     path: string, body: object, method: string, success: string, form?: HTMLFormElement, afterSuccess?: (result: T) => void,
   ) {
@@ -429,6 +475,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       email: data.get("email"),
       department: data.get("department"),
       team: data.get("team"),
+      reportingManager: data.get("reportingManager") || null,
       roleKey: isTL ? "calling-agent" : accountRole,
       shift: { name: data.get("shiftName"), start: data.get("shiftStart"), end: data.get("shiftEnd") },
     };
@@ -516,7 +563,12 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
             </div>
           </>}
           {selectedEmployeeId && !employeeDetails && !error && <p className="muted">Loading employee details…</p>}
-          {employeeDetails && <EmployeeDetailsPanel details={employeeDetails} />}
+          {employeeDetails && <EmployeeDetailsPanel details={employeeDetails} managers={reportingManagers}
+            canUpdate={isSuperAdmin || can(employee, "employee.update")} busy={busy}
+            onSaveReportingManager={(employeeId, managerId) => void submit(
+              `/employees/${encodeURIComponent(employeeId)}`,
+              { reportingManager: managerId || null }, "PUT", "Reporting manager updated.",
+            )} />}
         </section>}
         {page === "Workforce" && isSuperAdmin && <section className="panel">
           <div className="section-heading"><h2>Employee directory</h2>
@@ -636,6 +688,12 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
               <label>Official email<input name="email" type="email" required maxLength={254} /></label>
               <label>Department<input name="department" required maxLength={120} readOnly={isTL} defaultValue={isTL ? employee.department : undefined} /></label>
               <label>Team<input name="team" required maxLength={120} readOnly={isTL} defaultValue={isTL ? employee.team : undefined} /></label>
+              <label>Reporting manager<select name="reportingManager" defaultValue="">
+                <option value="">No manager assigned</option>
+                {reportingManagers.map((manager) => <option key={manager.employeeId} value={manager.employeeId}>
+                  {manager.employeeId} · {manager.name} · {manager.department} / {manager.team}
+                </option>)}
+              </select></label>
               <label>Shift name<input name="shiftName" required maxLength={120} defaultValue="General shift" /></label>
               <label>Shift start (IST)<input name="shiftStart" type="time" required defaultValue="09:00" /></label>
               <label>Shift end (IST)<input name="shiftEnd" type="time" required defaultValue="18:00" /></label>
