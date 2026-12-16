@@ -103,22 +103,43 @@ try {
   await mongoose.connect(config.MONGODB_URI, {
     maxPoolSize: config.MONGODB_MAX_POOL_SIZE,
     minPoolSize: 0,
-    waitQueueTimeoutMS: 4000,
+    waitQueueTimeoutMS: 10_000,
     maxIdleTimeMS: 60_000,
     serverSelectionTimeoutMS: 5000,
     autoIndex: false,
   });
-  await Promise.all([
-    Activity.createIndexes(), Payslip.createIndexes(),
-    Employee.createIndexes(), Attendance.createIndexes(), JwtRevocation.createIndexes(), RateLimitCounter.createIndexes(),
-    WorkforceRole.createIndexes(), WebsiteRecord.createIndexes(),
-    AccountActivationToken.createIndexes(), PasswordResetToken.createIndexes(), AuditLog.createIndexes(),
-    AttendanceCorrection.createIndexes(), Department.createIndexes(), Team.createIndexes(),
-    Project.createIndexes(), Campaign.createIndexes(), Shift.createIndexes(), ShiftAssignment.createIndexes(),
-    Holiday.createIndexes(), LeaveBalance.createIndexes(), LeavePolicy.createIndexes(), LeaveRequest.createIndexes(),
-    SupportTicket.createIndexes(), Notification.createIndexes(), Announcement.createIndexes(),
-    CollectionRecord.createIndexes(), SystemSetting.createIndexes(),
-  ]);
+  const indexCreations = [
+    () => Activity.createIndexes(),
+    () => Payslip.createIndexes(),
+    () => Employee.createIndexes(),
+    () => Attendance.createIndexes(),
+    () => JwtRevocation.createIndexes(),
+    () => RateLimitCounter.createIndexes(),
+    () => WorkforceRole.createIndexes(),
+    () => WebsiteRecord.createIndexes(),
+    () => AccountActivationToken.createIndexes(),
+    () => PasswordResetToken.createIndexes(),
+    () => AuditLog.createIndexes(),
+    () => AttendanceCorrection.createIndexes(),
+    () => Department.createIndexes(),
+    () => Team.createIndexes(),
+    () => Project.createIndexes(),
+    () => Campaign.createIndexes(),
+    () => Shift.createIndexes(),
+    () => ShiftAssignment.createIndexes(),
+    () => Holiday.createIndexes(),
+    () => LeaveBalance.createIndexes(),
+    () => LeavePolicy.createIndexes(),
+    () => LeaveRequest.createIndexes(),
+    () => SupportTicket.createIndexes(),
+    () => Notification.createIndexes(),
+    () => Announcement.createIndexes(),
+    () => CollectionRecord.createIndexes(),
+    () => SystemSetting.createIndexes(),
+  ];
+  for (const createIndexes of indexCreations) {
+    await createIndexes();
+  }
   indexesReady = true;
 } catch (error) {
   const errorDetails = error instanceof Error
