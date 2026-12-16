@@ -2,13 +2,13 @@
 
 NEST_INDIA is a static GitHub Pages site. The Tracker API writes to the existing MONGODB_URI database through WebsiteRecord (websiterecords). No browser has database credentials. The module is in apps/api/src/website. The workforce router provides the signed cookie session, revocation checks, CSRF, role resolver and shared rate limits. The public router uses an active employee lookup for feedback. Keep these dependencies behind adapters if extracting the module later.
 
-## Current GitHub Pages deployment
+## Production custom-domain deployment
 
-The portal at https://koushik27042001.github.io/Nest_employee_tracker/ uses https://nest-employee-tracker.onrender.com while the custom domains are pending. The Pages workflow selects this backend for the current GitHub Pages address even if VITE_API_ORIGIN already names the future domain. Keep Render WEB_ORIGIN set to https://koushik27042001.github.io and CROSS_SITE_COOKIES set to true for this deployment. Rebuild Pages to replace the API address embedded in the JavaScript bundle.
+The tracker portal at https://portal.nestindia.net uses the API at https://api.nestindia.net. Set Render `WEB_ORIGIN` to `https://portal.nestindia.net`, `WEBSITE_ORIGIN` to `https://nestindia.net`, and `CROSS_SITE_COOKIES` to `true`. Set the Tracker Pages variable `VITE_API_ORIGIN` to `https://api.nestindia.net` and rebuild Pages so the API address is included in the JavaScript bundle. The previous GitHub Pages origin is not authorized by this single-origin CORS configuration.
 
-The settings below describe the future custom-domain deployment. First verify both DNS records and TLS certificates and check the API readiness endpoint. At cutover set the Tracker Pages variable VITE_API_ORIGIN, update WEB_ORIGIN and CROSS_SITE_COOKIES in Render and render.yaml, and rebuild the portal on its custom domain.
+Verify both DNS records and TLS certificates and check the API readiness endpoint after deployment. Update the Render environment and redeploy the service when changing the portal or API domains.
 
-## Before cutover
+## Deployment checklist
 
 1. Back up Tracker MongoDB and the current production deployment settings. Keep both previous releases available. The removed local website backend sources are outside both repositories in website-legacy-backup. They contain no database export. If a Supabase project ever ran, export its records privately, reconcile employee identifiers and consent, and verify counts before decommissioning it. There is no automatic import or remote deletion.
 2. Configure both repositories for GitHub Pages using Actions. Set the website custom domain to nestindia.net and the Tracker Pages custom domain to portal.nestindia.net. Set api.nestindia.net as the Render API custom domain. Apply the DNS records supplied by each host, remove conflicting records and wait for trusted certificates. Enforce HTTPS on both Pages sites. Redirect alternate website hosts to the canonical apex before displaying forms. Changing WEB_ORIGIN cuts off the old portal origin. Coordinate the portal and API deployment in one maintenance window.
@@ -22,7 +22,7 @@ The settings below describe the future custom-domain deployment. First verify bo
 | Tracker API | NODE_ENV | production |
 | Tracker API | WEB_ORIGIN | https://portal.nestindia.net |
 | Tracker API | WEBSITE_ORIGIN | https://nestindia.net |
-| Tracker API | CROSS_SITE_COOKIES | false |
+| Tracker API | CROSS_SITE_COOKIES | true |
 | Tracker API | TURNSTILE_SECRET | Matching private widget secret |
 | Tracker API | WEBSITE_REVIEW_EMPLOYEES | Comma-separated public opt-in Tracker employee IDs with exact case |
 | Tracker API | RESEND_API_KEY and EMAIL_FROM | Optional Resend secret and verified sender for business@nestindia.net |

@@ -19,7 +19,7 @@ services:
       - key: CLOUDINARY_URL
         sync: false
       - key: WEB_ORIGIN
-        value: https://koushik27042001.github.io
+        value: https://portal.nestindia.net
       - key: WEBSITE_ORIGIN
         value: https://nestindia.net
       - key: TURNSTILE_SECRET

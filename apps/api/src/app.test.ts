@@ -33,6 +33,21 @@ describe("service health", () => {
     const denied = await request(app).get("/health/live").set("Origin", "https://example.org");
     expect(denied.headers["access-control-allow-origin"]).not.toBe("https://example.org");
   });
+
+  it("allows credentialed preflight requests from the portal", async () => {
+    const portalOrigin = "https://portal.nestindia.net";
+    const app = createApp(portalOrigin, { mongo: healthy });
+    const response = await request(app)
+      .options("/api/v1/auth/session")
+      .set("Origin", portalOrigin)
+      .set("Access-Control-Request-Method", "GET")
+      .set("Access-Control-Request-Headers", "x-csrf-token");
+
+    expect(response.status).toBe(204);
+    expect(response.headers["access-control-allow-origin"]).toBe(portalOrigin);
+    expect(response.headers["access-control-allow-credentials"]).toBe("true");
+    expect(response.headers["access-control-allow-headers"]).toContain("x-csrf-token");
+  });
 });
 
 it("reports rate-limit store failures as a sanitized service outage", async () => {
