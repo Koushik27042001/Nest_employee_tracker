@@ -120,7 +120,13 @@ try {
     CollectionRecord.createIndexes(), SystemSetting.createIndexes(),
   ]);
   indexesReady = true;
-} catch {
-  logger.error("Unable to connect to MongoDB or initialize indexes");
+} catch (error) {
+  const errorDetails = error instanceof Error
+    ? {
+      errorName: error.name,
+      errorMessage: error.message.replace(/mongodb(?:\+srv)?:\/\/[^\s"'<>]+/giu, "[redacted MongoDB URI]"),
+    }
+    : { errorName: "UnknownError", errorMessage: "Unknown startup error" };
+  logger.error(errorDetails, "Unable to connect to MongoDB or initialize indexes");
   process.exit(1);
 }

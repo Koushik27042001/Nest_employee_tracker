@@ -25,6 +25,8 @@ If creating the Web Service manually, use Node.js 24 and set `NODE_ENV=productio
 
 Once Atlas permits the service, check `https://<render-service>.onrender.com/health/ready` for a 200 response. Apply any final frontend domain change to `WEB_ORIGIN` and redeploy Render before testing sign-in.
 
+If Render logs `Unable to connect to MongoDB or initialize indexes`, inspect the accompanying error name and message. Confirm that `MONGODB_URI` is set on the Render service, the Atlas network access list permits Render's outbound IP ranges, the URI uses the intended database, and its database user can read/write and create indexes. The `../../.env not found` message is expected on Render; the service uses Render environment variables instead.
+
 [Render Blueprint reference](https://render.com/docs/blueprint-spec) · [Render scaling and billing](https://render.com/docs/scaling) · [Render health checks](https://render.com/docs/health-checks)
 
 ## 3. Deploy the Vercel frontend
