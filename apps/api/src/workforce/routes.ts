@@ -11,6 +11,7 @@ import { loginTime, csrfCookie, jwtAuth, jwtCookie, newCsrfToken, nowSeconds } f
 import type { AuthClaims, Revocations } from "./jwt.ts";
 import { AccountActivationToken, Attendance, AuditLog, Employee, PasswordResetToken } from "./models.ts";
 import { mountHRRoutes, recordActivity } from "./hr.ts";
+import { mountPayrollRoutes } from "./payroll.ts";
 import { mountManagementRoutes, workforceAccess } from "./management.ts";
 import { mountExtendedRoutes } from "./modules.ts";
 import { employeeProfile, mountProfileRoutes } from "./profile.ts";
@@ -309,6 +310,7 @@ export function workforceRoutes(options: {
   });
   mountManagementRoutes(router, initialSecret);
   mountHRRoutes(router);
+  mountPayrollRoutes(router);
   mountProfileRoutes(router, options.cloudinary);
   const passwordLimit = sharedRateLimit("password-change", 8, 15 * 60_000, "Too many password change attempts. Try again later.", {
     keyGenerator: employeeRateLimitKey,

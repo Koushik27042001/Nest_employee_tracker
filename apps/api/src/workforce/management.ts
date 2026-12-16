@@ -22,6 +22,7 @@ const permissionActions = {
   report: ["view", "export"],
   audit: ["view", "export"],
   settings: ["manage"],
+  payroll: ["view", "structure.manage", "prepare", "approve", "pay", "publish", "settings", "audit", "correct", "overtime.manage", "export"],
   collection: ["view", "create", "update", "delete", "assign", "export", "manage"],
 } as const;
 const permissionKeys = Object.entries(permissionActions)
@@ -35,6 +36,7 @@ const permissions = {
     "leave.view", "leave.approve", "leave.reject",
     "ticket.view", "ticket.update", "ticket.assign",
     "report.view", "report.export", "audit.view",
+    "payroll.view", "payroll.structure.manage", "payroll.prepare",
   ],
   admin: [
     "employee.view", "employee.create", "employee.update", "employee.assign",

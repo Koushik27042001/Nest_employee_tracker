@@ -15,6 +15,7 @@ import {
 } from "./workforce/models.ts";
 import { workforceRoutes } from "./workforce/routes.ts";
 import { readSuperAdmin } from "./workforce/super-admin.ts";
+import { payrollModels } from "./workforce/payroll.ts";
 
 const logger = pino();
 const environment = z.object({
@@ -136,6 +137,7 @@ try {
     () => Announcement.createIndexes(),
     () => CollectionRecord.createIndexes(),
     () => SystemSetting.createIndexes(),
+    ...payrollModels.map((payrollModel) => () => payrollModel.createIndexes()),
   ];
   for (const createIndexes of indexCreations) {
     await createIndexes();

@@ -5,7 +5,7 @@ import { api, ApiError, message } from "./api";
 import type { Employee } from "./api";
 import { EmployeeAvatar, EmployeeProfile } from "./employee-profile";
 import { useEarlyExit } from "./early-exit";
-import { MyPayslips } from "./hr";
+import { MyPayslips } from "./payroll-ui";
 import { Management } from "./management";
 import { LoginIllustrations } from "./login-illustrations";
 import { Requests, can } from "./requests";

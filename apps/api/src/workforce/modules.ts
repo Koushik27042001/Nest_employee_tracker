@@ -8,7 +8,8 @@ import {
   activeManagementRoleKeys, assignableRole, employeeTextSearch, mayDelegateRole, provisionEmployee, rosterEmployees,
   resolveReportingManager, scopedEmployees, workforceAccess,
 } from "./management.ts";
-import { Activity, Payslip } from "./hr.ts";
+import { Activity } from "./hr.ts";
+import { PayrollRecord } from "./payroll.ts";
 import {
   AccountActivationToken, Announcement, AuditLog, AttendanceCorrection, Campaign,
   CollectionRecord, Department, Holiday, LeaveBalance, LeavePolicy, LeaveRequest,
@@ -158,7 +159,8 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
     const [attendance, payroll, tickets, activity] = await Promise.all([
       canViewAttendance ? Attendance.find({ employee: person._id }).sort({ businessDate: -1, checkedInAt: -1 })
         .limit(31).select("businessDate checkedInAt checkedOutAt status breaks earlyExitReason").lean() : [],
-      hrAccess ? Payslip.find({ employee: person._id }).sort({ month: -1 }).limit(24).lean() : [],
+      hrAccess ? PayrollRecord.find({ employee: person._id }).sort({ month: -1, revisionNumber: -1 }).limit(24)
+        .select("month grossPaise netPaise status publishedAt").lean() : [],
       hrAccess ? SupportTicket.find({ owner: person._id }).sort({ createdAt: -1 }).limit(50)
         .select("title description category status createdAt messages").lean() : [],
       hrAccess ? Activity.find({ employee: person._id }).sort({ at: -1 }).limit(50).lean() : [],
@@ -189,7 +191,12 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
         attendance: canViewAttendance, payroll: hrAccess, tickets: hrAccess, activity: hrAccess,
       },
       attendance: attendance.map((record) => ({ ...record, totals: attendanceTotals(record, now) })),
-      payroll,
+      payroll: payroll.map((row) => ({
+        month: row.month,
+        gross: row.grossPaise,
+        net: row.netPaise,
+        issuedAt: row.status === "published" ? row.publishedAt : undefined,
+      })),
       tickets,
       activity,
     } });
@@ -389,7 +396,14 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
     response.json({ data: await LeavePolicy.find().sort({ name: 1 }).lean() });
   });
   router.post("/leave/policies", requirePermission("leave.manage"), async (request, response) => {
-    const input = z.object({ name: z.string().trim().min(1).max(80), annualAllowance: z.number().min(0), carryForward: z.boolean().default(false), active: z.boolean().default(true) }).strict().safeParse(request.body);
+    const input = z.object({
+      name: z.string().trim().min(1).max(80),
+      annualAllowance: z.number().min(0).max(366),
+      carryForward: z.boolean().default(false),
+      paid: z.boolean().default(true),
+      accrualFrequency: z.enum(["annual", "monthly"]).default("annual"),
+      active: z.boolean().default(true),
+    }).strict().safeParse(request.body);
     if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the leave policy." } });
     const row = await LeavePolicy.findOneAndUpdate({ name: input.data.name }, input.data, { upsert: true, new: true, setDefaultsOnInsert: true });
     response.status(201).json({ data: row });

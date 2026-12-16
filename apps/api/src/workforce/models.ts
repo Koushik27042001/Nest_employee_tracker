@@ -145,7 +145,13 @@ const leaveBalanceSchema = new Schema({
   employee: { type: Schema.Types.ObjectId, required: true, ref: "Employee", index: true },
   leaveType: { type: String, required: true },
   period: { type: String, required: true },
-  balance: { type: Number, required: true, min: 0 },
+  balance: { type: Number, required: true, min: 0, default: 0 },
+  openingBalance: { type: Number, min: 0, default: 0 },
+  accrued: { type: Number, min: 0, default: 0 },
+  approvedUsed: { type: Number, min: 0, default: 0 },
+  pending: { type: Number, min: 0, default: 0 },
+  carryForward: { type: Number, min: 0, default: 0 },
+  expired: { type: Number, min: 0, default: 0 },
 }, { timestamps: true });
 leaveBalanceSchema.index({ employee: 1, leaveType: 1, period: 1 }, { unique: true });
 export const LeaveBalance = model("LeaveBalance", leaveBalanceSchema);
@@ -175,6 +181,8 @@ export const LeavePolicy = model("LeavePolicy", new Schema({
   name: { type: String, required: true, unique: true },
   annualAllowance: { type: Number, required: true, min: 0 },
   carryForward: { type: Boolean, default: false },
+  paid: { type: Boolean, default: true },
+  accrualFrequency: { type: String, enum: ["annual", "monthly"], default: "annual" },
   active: { type: Boolean, default: true },
 }, { timestamps: true }));
 

@@ -4,7 +4,8 @@ import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { mayDelegateRole, mountManagementRoutes, scopedEmployees, scopeAllowsDelegation, workforceAccess, WorkforceRole } from "./management.ts";
 import { Attendance, AuditLog, Employee, LeaveRequest, SupportTicket } from "./models.ts";
-import { Activity, Payslip } from "./hr.ts";
+import { Activity } from "./hr.ts";
+import { PayrollRecord } from "./payroll.ts";
 import { mountExtendedRoutes } from "./modules.ts";
 
 describe("role assignment boundaries", () => {
@@ -268,7 +269,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     };
     const attendance = vi.spyOn(Attendance, "find").mockReturnValue(attendanceQuery as never);
     const audit = vi.spyOn(AuditLog, "create").mockResolvedValue([] as never);
-    const payroll = vi.spyOn(Payslip, "find");
+    const payroll = vi.spyOn(PayrollRecord, "find");
     const tickets = vi.spyOn(SupportTicket, "find");
     const activity = vi.spyOn(Activity, "find");
     try {
@@ -341,7 +342,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
       select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([]),
     });
     const attendance = vi.spyOn(Attendance, "find").mockReturnValue(query() as never);
-    const payroll = vi.spyOn(Payslip, "find").mockReturnValue(query() as never);
+    const payroll = vi.spyOn(PayrollRecord, "find").mockReturnValue(query() as never);
     const tickets = vi.spyOn(SupportTicket, "find").mockReturnValue(query() as never);
     const activity = vi.spyOn(Activity, "find").mockReturnValue(query() as never);
     const audit = vi.spyOn(AuditLog, "create").mockResolvedValue([] as never);

@@ -7,7 +7,8 @@ import { EmployeeProfile } from "./employee-profile";
 import { Requests, can } from "./requests";
 import type { RequestPage } from "./requests";
 
-import { Payroll, MyPayslips, ActivityReport } from "./hr";
+import { ActivityReport } from "./activity";
+import { Payroll, MyPayslips } from "./payroll-ui";
 import { Website } from "./website";
 
 type Page = "Employees" | "Employee activity" | "Payroll" | "My payslips" | "Initial passwords" | "Employee accounts" | "Website Management" | "Workforce" | "Roles" | "My profile" | RequestPage;
@@ -273,6 +274,9 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
   const exit = useEarlyExit();
   const isSuperAdmin = employee.role === "super-admin";
   const isHRTools = isSuperAdmin || employee.roleKey === "hr";
+  const canUsePayroll = isSuperAdmin || ["payroll.view", "payroll.prepare", "payroll.structure.manage",
+    "payroll.settings", "payroll.approve", "payroll.pay", "payroll.publish", "payroll.correct",
+    "payroll.audit", "payroll.overtime.manage", "payroll.export"].some(permission => can(employee, permission));
   const canViewEmployees = isSuperAdmin || can(employee, "employee.view");
   const canViewWorkforce = isSuperAdmin || employee.permissions?.includes("attendance.view");
   const canManageRoles = employee.permissions?.includes("role.manage") ?? isSuperAdmin;
@@ -283,7 +287,8 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
     ...(canViewEmployees ? ["Employees" as const] : []),
     ...(canViewWorkforce ? ["Workforce" as const] : []),
     ...(canProvision && !isSuperAdmin ? ["Employee accounts" as const] : []),
-    ...(isHRTools ? ["Employee activity" as const, "Payroll" as const] : []),
+    ...(isHRTools ? ["Employee activity" as const] : []),
+    ...(canUsePayroll ? ["Payroll" as const] : []),
     ...(!isSuperAdmin ? ["My payslips" as const] : []),
     ...(isSuperAdmin ? ["Initial passwords" as const] : []),
     ...(canManageRoles ? ["Roles" as const] : []),
@@ -506,7 +511,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
         {notice && <p role="status">{notice}</p>}
         {!isSuperAdmin && page === "Workforce" && <div style={{ marginBottom: "1rem" }}>{attendance}</div>}
         {page === "Employee activity" && isHRTools && <ActivityReport />}
-        {page === "Payroll" && isHRTools && <Payroll />}
+        {page === "Payroll" && canUsePayroll && <Payroll employee={employee} />}
         {page === "My payslips" && <MyPayslips />}
         {page === "Initial passwords" && isSuperAdmin && <InitialPasswords />}
         {page === "Website Management" && <Website />}
