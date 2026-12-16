@@ -28,6 +28,21 @@ export const list: RequestHandler = async (req,res) => {
   res.json({ data });
 };
 
+export const summary: RequestHandler = async (_req,res) => {
+  const groups = await WebsiteRecord.aggregate<{ _id: { kind: string; status: string }; count: number }>([
+    { $group: { _id: { kind: "$kind", status: "$status" }, count: { $sum: 1 } } },
+  ]);
+  const byKind: Record<string, Record<string, number>> = {};
+  for (const { _id, count } of groups) {
+    const statuses = byKind[_id.kind] ?? (byKind[_id.kind] = {});
+    statuses[_id.status] = count;
+  }
+  res.json({ data: {
+    byKind,
+    total: groups.reduce((sum, group) => sum + group.count, 0),
+  } });
+};
+
 export const create: RequestHandler = async (req,res) => {
   const input = z.strictObject({ kind: z.enum(publications), fields: article }).safeParse(req.body);
   if (!input.success) return res.status(400).json(invalid);

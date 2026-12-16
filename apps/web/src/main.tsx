@@ -11,6 +11,7 @@ import { LoginIllustrations } from "./login-illustrations";
 import { Requests, can } from "./requests";
 import "./styles.css";
 import "./login.css";
+import "./employee-dashboard.css";
 
 type Break = { category: string; startedAt: string; endedAt: string | null };
 type Attendance = { _id: string; businessDate: string; status: "working" | "on-break" | "checked-out"; checkedInAt: string; checkedOutAt: string | null; breaks: Break[]; totals: { elapsed: number; breaks: number; net: number } };
@@ -61,8 +62,7 @@ function SignIn({ onLogin }: { onLogin: (employee: Employee) => void }) {
     setError("");
     setNotice("");
     try {
-      const { token } = await api<{ token: string }>("/auth/csrf-token");
-      await api<{ message: string }>("/auth/forgot-password", { identifier }, token);
+      await api<{ message: string }>("/auth/forgot-password", { identifier });
       setNotice("If the account exists, password reset instructions have been sent.");
     } catch (cause) {
       setError(message(cause));
@@ -138,6 +138,70 @@ function SignIn({ onLogin }: { onLogin: (employee: Employee) => void }) {
             {pending === "sign-in" ? "Signing in…" : <>Sign in<span aria-hidden="true">→</span></>}
           </button>
         </form>
+      </div>
+    </section>
+  </main>;
+}
+
+function ResetPassword({ token }: { token: string }) {
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const [complete, setComplete] = useState(false);
+  const lock = useRef(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (lock.current) return;
+    const data = new FormData(event.currentTarget);
+    const newPassword = String(data.get("newPassword") ?? "");
+    const confirmPassword = String(data.get("confirmPassword") ?? "");
+    if (newPassword !== confirmPassword) {
+      setError("The passwords do not match.");
+      return;
+    }
+    if (new TextEncoder().encode(newPassword).length > 72) {
+      setError("The password must be at most 72 UTF-8 bytes.");
+      return;
+    }
+    lock.current = true;
+    setPending(true);
+    setError("");
+    try {
+      await api<void>("/auth/reset-password", { token, newPassword });
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      setComplete(true);
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      lock.current = false;
+      setPending(false);
+    }
+  }
+
+  return <main className="login">
+    <LoginIllustrations />
+    <section className="login-panel" aria-labelledby="reset-title">
+      <div className="login-content">
+        <Brand />
+        <header>
+          <h1 id="reset-title">{complete ? "Password updated" : "Set a new password"}</h1>
+          <p>{complete ? "Your password has been changed. Sign in with your new password." : "Choose a new password for your workforce account."}</p>
+        </header>
+        {complete ? <a className="login-forgot" href={window.location.pathname}>Return to sign in</a> : <form onSubmit={submit} aria-busy={pending}>
+          <label htmlFor="reset-new-password">New password</label>
+          <div className="login-input">
+            <input id="reset-new-password" type="password" name="newPassword" autoComplete="new-password" minLength={14} maxLength={72} required />
+          </div>
+          <label htmlFor="reset-confirm-password">Confirm new password</label>
+          <div className="login-input">
+            <input id="reset-confirm-password" type="password" name="confirmPassword" autoComplete="new-password" minLength={14} maxLength={72} required />
+          </div>
+          <p className="muted">Use at least 14 characters.</p>
+          {error && <p className="error" role="alert">{error}</p>}
+          <button className="login-submit" disabled={pending}>
+            {pending ? "Updating password…" : "Update password"}
+          </button>
+        </form>}
       </div>
     </section>
   </main>;
@@ -308,7 +372,7 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
   }
 
   const attendanceCard = (
-    <section className="panel attendance">
+    <section className="panel attendance employee-attendance-card">
       <div className="section-heading"><h2>{attendanceOnly ? "My attendance today" : "Today's attendance"}</h2>{snapshot && <Status record={record} />}</div>
       <p className="card-label">Net working time</p>
       <strong className="timer">{snapshot ? clock(summary.net) : "—"}</strong>
@@ -360,9 +424,10 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
     {dialog}
   </>;
 
-  return <div className="workspace">
-    <aside className="sidebar">
+  return <div className="workspace employee-workspace">
+    <aside className="sidebar employee-sidebar">
       <Brand />
+      <p className="employee-sidebar-label">EMPLOYEE PORTAL</p>
       <nav aria-label="Workspace navigation">
         {onManagement && <button onClick={onManagement}>Management dashboard</button>}
         {pages.filter((item) => {
@@ -379,36 +444,64 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
         <div><strong>{employee.name}</strong><small>{employee.employeeId}</small></div>
       </div>
     </aside>
-    <div className="content">
+    <div className="content employee-content">
       <header className="topbar">
         <span>Workspace <span className="separator">/</span> {page}</span>
         <button className="ghost" disabled={busy} onClick={() => requestSignOut()}>Sign out</button>
       </header>
       <main className="main">
-        <div className="page-title">
+        {page === "Overview" ? <section className="employee-welcome">
+          <div className="employee-welcome-copy">
+            <p className="employee-welcome-date">{formatDate.format(now)} <span>·</span> TODAY</p>
+            <h2>Welcome back, {employee.name.trim().split(/\s+/u)[0]}</h2>
+            <p>Your workspace is ready. Here’s your shift at a glance.</p>
+            {snapshot && <Status record={record} />}
+          </div>
+          <div className="employee-clock">
+            <span>LOCAL TIME</span>
+            <strong>{formatTime.format(now)}</strong>
+            <small>Asia/Kolkata · IST</small>
+          </div>
+        </section> : <div className="page-title">
           <div><p className="date">{formatDate.format(now)}</p>
-            <h1>{page === "Overview" ? `Welcome, ${employee.name.trim().split(/\s+/u)[0]}` : page}</h1>
+            <h1>{page}</h1>
           </div>
           <span className="timezone">{formatTime.format(now)} IST</span>
-        </div>
+        </div>}
         {error && <p className="error" role="alert">{error}</p>}
         {page === "Overview" && <>
-          <div className="overview-grid">
+          <div className="overview-grid employee-overview-grid">
             {attendanceCard}
-            <section className="panel shift">
+            <section className="panel shift employee-shift-card">
+              <span className="employee-shift-icon" aria-hidden="true">◷</span>
               <h2>Assigned shift</h2><strong>{employee.shift.name}</strong>
               <p className="shift-hours">{employee.shift.start}–{employee.shift.end} IST</p>
               <dl><dt>Department</dt><dd>{employee.department}</dd><dt>Team</dt><dd>{employee.team}</dd></dl>
             </section>
           </div>
-          <div className="metrics">
-            <section className="panel metric"><h2>Elapsed attendance</h2><strong>{snapshot ? clock(summary.elapsed) : "—"}</strong></section>
-            <section className="panel metric"><h2>Total break time</h2><strong>{snapshot ? clock(summary.breaks) : "—"}</strong></section>
-            <section className="panel metric"><h2>Current break</h2>
+          <div className="metrics employee-metrics">
+            <section className="panel metric employee-metric"><span className="employee-metric-icon" aria-hidden="true">◴</span><h2>Elapsed attendance</h2><strong>{snapshot ? clock(summary.elapsed) : "—"}</strong><small>Total time since check-in</small></section>
+            <section className="panel metric employee-metric"><span className="employee-metric-icon" aria-hidden="true">☕</span><h2>Total break time</h2><strong>{snapshot ? clock(summary.breaks) : "—"}</strong><small>Breaks recorded today</small></section>
+            <section className="panel metric employee-metric"><span className="employee-metric-icon" aria-hidden="true">⏱</span><h2>Current break</h2>
               <strong>{currentBreak ? clock(duration(currentBreak.startedAt, null, now)) : "—"}</strong>
               {currentBreak && <small>{currentBreak.category}</small>}
+              {!currentBreak && <small>No active break</small>}
             </section>
           </div>
+          <section className="employee-quick-access">
+            <div className="section-heading"><div><h2>Quick access</h2><p className="muted">Jump to the tools you use most.</p></div></div>
+            <div className="employee-quick-grid">
+              <button type="button" className="employee-quick-link" onClick={() => setPage("My attendance")}>
+                <span aria-hidden="true">▦</span><strong>Attendance history</strong><small>Review your recent shifts</small><b aria-hidden="true">→</b>
+              </button>
+              <button type="button" className="employee-quick-link" onClick={() => setPage("My breaks")}>
+                <span aria-hidden="true">☕</span><strong>Break history</strong><small>See your recorded breaks</small><b aria-hidden="true">→</b>
+              </button>
+              <button type="button" className="employee-quick-link" onClick={() => setPage("My profile")}>
+                <span aria-hidden="true">◎</span><strong>My profile</strong><small>Update your details and photo</small><b aria-hidden="true">→</b>
+              </button>
+            </div>
+          </section>
           <AttendanceHistory records={history?.slice(0, 5) ?? null} now={now} />
         </>}
         {page === "My attendance" && <AttendanceHistory records={history} now={now} />}
@@ -426,7 +519,7 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
   </div>;
 }
 
-function App() {
+function AuthenticatedApp() {
   const [employee, setEmployee] = useState<Employee | null>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -471,6 +564,11 @@ function App() {
   return management && (employee.role === "super-admin" || !personal)
     ? <Management {...props} attendance={<Workspace {...props} attendanceOnly />} onPersonal={() => setPersonal(true)} />
     : <Workspace {...props} onManagement={management ? () => setPersonal(false) : undefined} />;
+}
+
+function App() {
+  const token = new URLSearchParams(window.location.hash.slice(1)).get("reset");
+  return token ? <ResetPassword token={token} /> : <AuthenticatedApp />;
 }
 
 const root = document.getElementById("root");

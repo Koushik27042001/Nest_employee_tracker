@@ -65,7 +65,7 @@ export const draftInput = z.object({
 
 const requireHR: RequestHandler = (_request, response, next) => {
   const actor = response.locals.employee;
-  if (actor.role === "employee" && actor.workforceRole === "hr") return next();
+  if (actor.role === "super-admin" || (actor.role === "employee" && actor.workforceRole === "hr")) return next();
   response.status(403).json({ error: { code: "FORBIDDEN", message: "HR access is required." } });
 };
 const invalid = { error: { code: "INVALID_PAYROLL", message: "Check the month and amounts. Earnings must be positive and cover all deductions." } };

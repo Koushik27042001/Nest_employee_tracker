@@ -70,6 +70,31 @@ it.each(["blogs","content","vacancies"])("returns approved %s only", async kind 
   expect(find).toHaveBeenCalledWith({ kind, status:"approved" });
 });
 
+it("returns aggregated website counts to organization managers", async () => {
+  const session = await jwtAuth(secret).issue(id, 0);
+  vi.spyOn(Employee, "findOne").mockResolvedValue(new Employee({
+    _id: id, employeeId: "EDITOR", role: "employee", workforceRole: "editor",
+  }));
+  vi.spyOn(WorkforceRole, "findOne").mockReturnValue({
+    lean: async () => ({ key: "editor", category: "management", scope: "organization", status: "active", permissions: ["website.manage"] }),
+  } as never);
+  vi.spyOn(WebsiteRecord, "aggregate").mockResolvedValue([
+    { _id: { kind: "testimonials", status: "pending" }, count: 2 },
+    { _id: { kind: "enquiries", status: "approved" }, count: 3 },
+    { _id: { kind: "blogs", status: "approved" }, count: 1 },
+  ] as never);
+
+  const response = await request(app)
+    .get(base + "admin/summary")
+    .set("Cookie", "nest.auth=" + session.token)
+    .expect(200);
+
+  expect(response.body.data).toEqual({
+    byKind: { testimonials: { pending: 2 }, enquiries: { approved: 3 }, blogs: { approved: 1 } },
+    total: 6,
+  });
+});
+
 it("allows organization managers to draft and moderate with session CSRF and revision checks", async () => {
   const session = await jwtAuth(secret).issue(id,0);
   vi.spyOn(Employee,"findOne").mockResolvedValue(new Employee({ _id:id, employeeId:"EDITOR", role:"employee", workforceRole:"editor" }));

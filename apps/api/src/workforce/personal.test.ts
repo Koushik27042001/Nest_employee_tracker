@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createApp } from "../app.ts";
 import { workforceRoutes } from "./routes.ts";
 import { jwtAuth } from "./jwt.ts";
-import { AuditLog, Attendance, Employee, LeaveRequest } from "./models.ts";
+import { AuditLog, Attendance, Employee, LeaveRequest, PasswordResetToken } from "./models.ts";
 import { Activity } from "./hr.ts";
 import { WorkforceRole } from "./management.ts";
 
@@ -15,12 +15,18 @@ vi.mock("../rate-limit.ts", async importOriginal => ({
 const origin = "https://portal.example.org";
 const secret = "x".repeat(64);
 const identity = { employeeId: "NEST-MGT-0020", email: "manager@example.org" };
+const sendResetEmail = vi.fn<(email: string, resetUrl: string) => Promise<void>>(() => Promise.resolve());
 const app = createApp(origin, {
   mongo: async () => true,
   workforce: workforceRoutes({ origin, secure: true, secret, superAdmin: identity,
-    revocations: { has: async () => false, add: async () => {} } }),
+    revocations: { has: async () => false, add: async () => {} },
+    sendPasswordResetEmail: sendResetEmail }),
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  sendResetEmail.mockClear();
+});
 
 it("distinguishes signed-out startup from protected profile requests", async () => {
   await request(app).get("/api/v1/auth/session").expect(200, { data: null });
@@ -31,6 +37,98 @@ it("distinguishes signed-out startup from protected profile requests", async () 
   vi.spyOn(Employee, "findOne").mockResolvedValueOnce(actor).mockResolvedValueOnce(null);
   expect((await get().expect(200)).body.data.employeeId).toBe(identity.employeeId);
   await get().expect(200, { data: null });
+});
+
+it("emails a hashed, expiring reset token without exposing account existence", async () => {
+  const employee = { _id: "employee-id", email: "employee@example.org" };
+  vi.spyOn(Employee, "findOne").mockReturnValue({
+    select: vi.fn().mockResolvedValue(employee),
+  } as never);
+  const invalidateOld = vi.spyOn(PasswordResetToken, "updateMany").mockResolvedValue({ modifiedCount: 1 } as never);
+  const createToken = vi.spyOn(PasswordResetToken, "create").mockResolvedValue({} as never);
+
+  const response = await request(app)
+    .post("/api/v1/auth/forgot-password")
+    .send({ identifier: "AGT-100" })
+    .expect(202);
+
+  expect(response.body.data.message).toBe("If the account exists, password reset instructions have been sent.");
+  expect(invalidateOld).toHaveBeenCalledWith(
+    { employee: employee._id, usedAt: null },
+    { $set: { usedAt: expect.any(Date) } },
+  );
+  expect(createToken).toHaveBeenCalledOnce();
+  const stored = createToken.mock.calls[0][0];
+  const emailedToken = new URL(sendResetEmail.mock.calls[0][1]).hash.slice("#reset=".length);
+  expect(sendResetEmail).toHaveBeenCalledWith(employee.email, expect.stringContaining("#reset="));
+  expect(emailedToken).toMatch(/^[a-f0-9]{64}$/u);
+  expect(stored.digest).toMatch(/^[a-f0-9]{64}$/u);
+  expect(stored.digest).not.toBe(emailedToken);
+  expect(stored.expiresAt).toEqual(expect.any(Date));
+  expect(Date.parse(String(stored.expiresAt))).toBeGreaterThan(Date.now());
+
+  sendResetEmail.mockClear();
+  vi.spyOn(Employee, "findOne").mockReturnValue({
+    select: vi.fn().mockResolvedValue(null),
+  } as never);
+  const unknownAccount = await request(app)
+    .post("/api/v1/auth/forgot-password")
+    .send({ identifier: "unknown@example.org" })
+    .expect(202);
+  expect(unknownAccount.body).toEqual(response.body);
+  expect(sendResetEmail).not.toHaveBeenCalled();
+});
+
+it("reports password recovery unavailable before checking an account when email is unconfigured", async () => {
+  vi.stubEnv("RESEND_API_KEY", "");
+  vi.stubEnv("EMAIL_FROM", "");
+  const unavailableApp = createApp(origin, {
+    mongo: async () => true,
+    workforce: workforceRoutes({
+      origin,
+      secure: true,
+      secret,
+      superAdmin: identity,
+      revocations: { has: async () => false, add: async () => {} },
+    }),
+  });
+  const findEmployee = vi.spyOn(Employee, "findOne");
+
+  const response = await request(unavailableApp)
+    .post("/api/v1/auth/forgot-password")
+    .send({ identifier: "employee@example.org" })
+    .expect(503);
+
+  expect(response.body.error.code).toBe("PASSWORD_RESET_UNAVAILABLE");
+  expect(findEmployee).not.toHaveBeenCalled();
+});
+
+it("consumes reset tokens atomically, changes the password, and rejects replay", async () => {
+  const token = "a".repeat(64);
+  const reset = { _id: "reset-id", employee: "employee-id" };
+  vi.spyOn(PasswordResetToken, "findOne")
+    .mockResolvedValueOnce(reset as never)
+    .mockResolvedValueOnce(reset as never);
+  vi.spyOn(PasswordResetToken, "findOneAndUpdate")
+    .mockResolvedValueOnce(reset as never)
+    .mockResolvedValueOnce(null);
+  const updateEmployee = vi.spyOn(Employee, "updateOne").mockResolvedValue({ modifiedCount: 1 } as never);
+  const invalidateRemaining = vi.spyOn(PasswordResetToken, "updateMany").mockResolvedValue({ modifiedCount: 1 } as never);
+  const submit = () => request(app).post("/api/v1/auth/reset-password").send({
+    token, newPassword: "a-new-password-long-enough",
+  });
+
+  await submit().expect(204);
+  await submit().expect(400, {
+    error: { code: "INVALID_OR_EXPIRED_TOKEN", message: "The reset link is invalid or expired." },
+  });
+  expect(updateEmployee).toHaveBeenCalledOnce();
+  expect(updateEmployee.mock.calls[0][0]).toEqual({ _id: reset.employee, active: true });
+  expect(updateEmployee.mock.calls[0][1]).toMatchObject({
+    $set: { passwordHash: expect.not.stringMatching(/^a-new-password-long-enough$/u) },
+    $inc: { authVersion: 1 },
+  });
+  expect(invalidateRemaining).toHaveBeenCalledOnce();
 });
 
 async function employeeSession() {

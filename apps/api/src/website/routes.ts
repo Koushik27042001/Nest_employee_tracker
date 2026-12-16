@@ -4,7 +4,7 @@ import { Employee } from "../workforce/models.ts";
 import type { workforceAccess } from "../workforce/management.ts";
 import { publicGuard } from "./middleware.ts";
 import { accept } from "./services.ts";
-import { create, download, feed, list, update } from "./controllers.ts";
+import { create, download, feed, list, summary, update } from "./controllers.ts";
 
 export function publicRoutes(origin: string) {
   const router = Router();
@@ -37,6 +37,7 @@ export function adminRoutes(access: typeof workforceAccess) {
       return res.sendStatus(403);
     next();
   });
+  router.get("/summary", summary);
   router.get("/", list);
   router.post("/", create);
   router.patch("/:id", update);

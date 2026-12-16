@@ -11,7 +11,7 @@ Business routes are under `/api/v1`. Responses use `{ "data": ... }` on success 
 
 ## HR reports and payroll
 
-The built-in HR role can use the following routes under `/api/v1`. Employee activity and payroll CSV files are generated locally from the filtered report, including all pages. Times are in Asia/Kolkata. Sign-in history begins when the recording feature is deployed. Closing a tab and session expiry produce no explicit logout event.
+The built-in HR role and Super Admin can use the following routes under `/api/v1`. Employee activity and payroll CSV files are generated locally from the filtered report, including all pages. Times are in Asia/Kolkata. Sign-in history begins when the recording feature is deployed. Closing a tab and session expiry produce no explicit logout event.
 
 | Route | Behavior |
 | --- | --- |
@@ -53,8 +53,10 @@ Before check-in, signing out within eight hours of login requires a reason recor
 | POST /api/v1/breaks/start | Accepts a supported `category` and returns 201. |
 | POST /api/v1/breaks/end | Ends the active break. |
 | GET /api/v1/breaks/me | Returns recent attendance records with their break history. |
-| GET /api/v1/management/attendance | Returns a scoped, paginated workforce attendance roster. Supports date, employee ID, department, team and status filters; requires `attendance.view`. |
+| GET /api/v1/management/attendance | Returns a scoped, paginated workforce attendance roster. Supports date, employee ID, name/email search, department, team and status filters; requires `attendance.view`. |
 | GET /api/v1/management/workforce | Returns a scoped employee roster; requires `employee.view`. |
+| GET /api/v1/employees?page=&search=&department=&team=&status= | Returns a paginated employee directory filtered within the caller's access scope, including a `hasNext` pagination flag; requires `employee.view`. |
+| GET /api/v1/employees/{employeeId}/details | Returns the employee profile and attendance history within the caller's access scope. HR and Super Admin also receive payroll, support-ticket and account-activity records. Reads are audited. |
 | GET /api/v1/admin/roles | Returns built-in role templates and configured custom roles; requires `role.manage`. |
 | GET /api/v1/admin/permissions | Returns the module/action permission catalog supported by the API; requires `role.manage`. |
 | POST /api/v1/admin/roles | Creates a custom role with category, permissions and access scope. Custom role creation is Super Admin-only. |
@@ -65,9 +67,9 @@ Before check-in, signing out within eight hours of login requires a reason recor
 
 | Resource | Operations |
 | --- | --- |
-| /auth/forgot-password, /auth/reset-password, /auth/activate-account | Password recovery and guided activation |
+| /auth/forgot-password, /auth/reset-password, /auth/activate-account | Password recovery emails one-time, hashed, 60-minute links; reset invalidates existing sessions. Recovery requires Resend configuration. |
 | /auth/sessions | Session lifetime and renewal metadata |
-| /employees | Scoped directory and employee updates. Creation returns initial credentials. For older pending accounts, the activation endpoint issues a token for `/auth/activate-account`. Role changes use the dedicated role assignment endpoint. |
+| /employees | Scoped searchable directory and employee details/updates. Creation returns initial credentials. For older pending accounts, the activation endpoint issues a token for `/auth/activate-account`. Role changes use the dedicated role assignment endpoint. |
 | /attendance/corrections | Request, list, approve and reject corrections |
 | /leaves, /leave/policies, /leave/balances/me | Apply, list, approve, reject, cancel and balance access |
 | /tickets | Create, list, message, resolve, reopen and close |

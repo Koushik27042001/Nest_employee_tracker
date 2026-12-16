@@ -4,6 +4,7 @@ import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { mayDelegateRole, mountManagementRoutes, scopedEmployees, scopeAllowsDelegation, workforceAccess, WorkforceRole } from "./management.ts";
 import { Attendance, AuditLog, Employee, LeaveRequest, SupportTicket } from "./models.ts";
+import { Activity, Payslip } from "./hr.ts";
 import { mountExtendedRoutes } from "./modules.ts";
 
 describe("role assignment boundaries", () => {
@@ -164,19 +165,124 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     }
   });
 
-  it("limits the all-team TL attendance query to agent roles", async () => {
+  it("limits TL attendance to agent roles in the assigned team", async () => {
     const tl = appFor("employee", "team-leader");
     const keys = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue(["custom-agent"] as never);
     const rows = vi.spyOn(Employee, "aggregate").mockResolvedValue([]);
     try {
-      await request(tl).get("/management/attendance").expect(200);
+      await request(tl).get("/management/attendance?search=Jane").expect(200);
       expect(keys).toHaveBeenCalledWith("key", { category: "agent" });
-      expect(rows.mock.calls[0][0]?.[0]).toEqual({ $match: { $and: [{
-        archived: { $ne: true }, role: "employee", workforceRole: { $in: ["calling-agent", "custom-agent", null] },
-      }] } });
+      expect(rows.mock.calls[0][0]?.[0]).toEqual({ $match: { $and: [
+        { archived: { $ne: true }, role: "employee", department: "Operations", team: "Support",
+          workforceRole: { $in: ["calling-agent", "custom-agent", null] } },
+        { $or: ["employeeId", "name", "email", "department", "team", "designation"]
+          .map(field => ({ [field]: { $regex: "Jane", $options: "i" } })) },
+      ] } });
     } finally {
       keys.mockRestore();
       rows.mockRestore();
+    }
+  });
+
+  it("searches the employee directory within the team leader's scope", async () => {
+    const tl = appFor("employee", "team-leader");
+    const keys = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue([] as never);
+    const query = {
+      select: vi.fn().mockReturnThis(), sort: vi.fn().mockReturnThis(), skip: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([]),
+    };
+    const find = vi.spyOn(Employee, "find").mockReturnValue(query as never);
+    const count = vi.spyOn(Employee, "countDocuments").mockResolvedValue(0 as never);
+    try {
+      await request(tl).get("/employees?search=Jane&department=Operations&status=active").expect(200);
+      expect(find.mock.calls[0][0]).toEqual({ $and: [
+        { archived: { $ne: true }, role: "employee", department: "Operations", team: "Support",
+          workforceRole: { $in: ["calling-agent", null] } },
+        { department: "Operations" },
+        { active: true },
+        { $or: ["employeeId", "name", "email", "department", "team", "designation"]
+          .map(field => ({ [field]: { $regex: "Jane", $options: "i" } })) },
+      ] });
+      expect(query.select).toHaveBeenCalledWith("employeeId name email department team designation active shift workforceRole");
+      expect(count).toHaveBeenCalledTimes(1);
+    } finally {
+      find.mockRestore();
+      count.mockRestore();
+      keys.mockRestore();
+    }
+  });
+
+  it("limits employee detail access to the assigned team and keeps payroll and tickets HR-only", async () => {
+    const tl = appFor("employee", "team-leader");
+    const keys = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue([] as never);
+    const target = new Employee({
+      employeeId: "NEST-AGT-0010", name: "Team Agent", email: "agent@example.org",
+      department: "Operations", team: "Support", workforceRole: "calling-agent",
+      shift: { name: "Day", start: "09:00", end: "18:00" },
+    });
+    const select = vi.fn().mockResolvedValue(target);
+    const findOne = vi.spyOn(Employee, "findOne").mockReturnValue({ select } as never);
+    const attendanceQuery = {
+      sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([]),
+    };
+    const attendance = vi.spyOn(Attendance, "find").mockReturnValue(attendanceQuery as never);
+    const audit = vi.spyOn(AuditLog, "create").mockResolvedValue([] as never);
+    const payroll = vi.spyOn(Payslip, "find");
+    const tickets = vi.spyOn(SupportTicket, "find");
+    const activity = vi.spyOn(Activity, "find");
+    try {
+      const { body } = await request(tl).get("/employees/nest-agt-0010/details").expect(200);
+      expect(findOne.mock.calls[0][0]).toEqual({
+        ...scopedEmployees(new Employee({ department: account.department, team: account.team }), "team"),
+        role: "employee", workforceRole: { $in: ["calling-agent", null] },
+        employeeId: "NEST-AGT-0010",
+      });
+      expect(body.data.sections).toEqual({ attendance: true, payroll: false, tickets: false, activity: false });
+      expect(body.data.employee.mobile).toBeNull();
+      expect(attendance).toHaveBeenCalledWith({ employee: target._id });
+      expect(payroll).not.toHaveBeenCalled();
+      expect(tickets).not.toHaveBeenCalled();
+      expect(activity).not.toHaveBeenCalled();
+      expect(audit).toHaveBeenCalledWith(expect.objectContaining({ action: "employee.details.view", resourceId: target.employeeId }));
+    } finally {
+      findOne.mockRestore();
+      attendance.mockRestore();
+      audit.mockRestore();
+      payroll.mockRestore();
+      tickets.mockRestore();
+      activity.mockRestore();
+      keys.mockRestore();
+    }
+  });
+
+  it("includes attendance, payroll, support tickets and activity in HR employee details", async () => {
+    const hr = appFor("employee", "hr");
+    const target = new Employee({
+      employeeId: "NEST-AGT-0011", name: "HR Agent", email: "hr-agent@example.org",
+      department: "Operations", team: "Support", workforceRole: "calling-agent",
+      shift: { name: "Day", start: "09:00", end: "18:00" },
+    });
+    vi.spyOn(Employee, "findOne").mockReturnValue({ select: vi.fn().mockResolvedValue(target) } as never);
+    const query = () => ({
+      sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([]),
+    });
+    const attendance = vi.spyOn(Attendance, "find").mockReturnValue(query() as never);
+    const payroll = vi.spyOn(Payslip, "find").mockReturnValue(query() as never);
+    const tickets = vi.spyOn(SupportTicket, "find").mockReturnValue(query() as never);
+    const activity = vi.spyOn(Activity, "find").mockReturnValue(query() as never);
+    const audit = vi.spyOn(AuditLog, "create").mockResolvedValue([] as never);
+    try {
+      const { body } = await request(hr).get("/employees/nest-agt-0011/details").expect(200);
+      expect(body.data.sections).toEqual({ attendance: true, payroll: true, tickets: true, activity: true });
+      expect(attendance).toHaveBeenCalledWith({ employee: target._id });
+      expect(payroll).toHaveBeenCalledWith({ employee: target._id });
+      expect(tickets).toHaveBeenCalledWith({ owner: target._id });
+      expect(activity).toHaveBeenCalledWith({ employee: target._id });
+      expect(audit).toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
     }
   });
 
@@ -191,6 +297,10 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     } as never);
     try {
       await request(appFor("employee", "team-leader")).get("/live/attendance").expect(200);
+      expect(agents.mock.calls[0][0]).toEqual({
+        archived: { $ne: true }, role: "employee", department: "Operations", team: "Support",
+        workforceRole: { $in: ["calling-agent", null] },
+      });
       expect(live.mock.calls[0][0]).toEqual({ checkedOutAt: null, employee: { $in: [id] } });
     } finally {
       keys.mockRestore();

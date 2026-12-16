@@ -25,7 +25,7 @@ These are seed defaults. Custom roles use the same permissions and server-side s
 | Role | Default access |
 | --- | --- |
 | All active employees | Own attendance, breaks, leave, tickets, profile and notifications |
-| Team Leader | All-team agent attendance and work details, own-team Calling Agent account creation, personal leave only. HR handles agent leave and tickets. |
+| Team Leader | Own-team agent profiles and attendance, own-team Calling Agent account creation, and no payroll or support-ticket access. HR handles employee-wide payroll and tickets. |
 | Operations Head | Assigned department workforce, shift and report visibility |
 | HR | Organization employee onboarding, attendance review/correction, leave decisions and ticket assignment |
 | Admin | Organization employee and resource administration, attendance visibility and support management |

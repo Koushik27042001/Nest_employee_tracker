@@ -152,12 +152,19 @@ export function scopedEmployees(actor: InstanceType<typeof Employee>, scope: str
   return { _id: actor._id, archived: visible.archived };
 }
 
-// The organization-wide agent roster is read-only. Keep write scopes separate.
+export function employeeTextSearch(value: string) {
+  const escaped = value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const expression = { $regex: escaped, $options: "i" };
+  return { $or: ["employeeId", "name", "email", "department", "team", "designation"]
+    .map((field) => ({ [field]: expression })) };
+}
+
+// Team leaders can read attendance for agents in their assigned team only.
 export async function rosterEmployees(actor: InstanceType<typeof Employee>, scope: string) {
   if (actor.workforceRole !== "team-leader" || actor.role === "super-admin") return scopedEmployees(actor, scope);
   const agents = await WorkforceRole.distinct("key", { category: "agent" });
   return {
-    archived: { $ne: true }, role: "employee" as const,
+    ...scopedEmployees(actor, "team"), role: "employee" as const,
     workforceRole: { $in: ["calling-agent", ...agents, null] },
   };
 }
@@ -257,6 +264,7 @@ export function mountManagementRoutes(router: Router, secret?: string) {
       department: z.string().trim().max(120).optional(),
       team: z.string().trim().max(120).optional(),
       employeeId: z.string().trim().max(80).optional(),
+      search: z.string().trim().max(120).optional(),
       status: z.enum(["working", "on-break", "checked-out", "not-checked-in"]).optional(),
     }).safeParse(request.query);
     if (!input.success) return response.status(400).json({ error: { code: "INVALID_FILTER", message: "Check the attendance filters and try again." } });
@@ -270,6 +278,7 @@ export function mountManagementRoutes(router: Router, secret?: string) {
       ...(input.data.department ? [{ department: input.data.department }] : []),
       ...(input.data.team ? [{ team: input.data.team }] : []),
       ...(input.data.employeeId ? [{ employeeId: input.data.employeeId.toUpperCase() }] : []),
+      ...(input.data.search ? [employeeTextSearch(input.data.search)] : []),
     ];
     const match = { $and: employeeFilters };
     const statusMatch = input.data.status ? { attendanceStatus: input.data.status } : {};

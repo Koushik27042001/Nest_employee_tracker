@@ -10,7 +10,7 @@ import type { RequestPage } from "./requests";
 import { Payroll, MyPayslips, ActivityReport } from "./hr";
 import { Website } from "./website";
 
-type Page = "Employee activity" | "Payroll" | "My payslips" | "Initial passwords" | "Employee accounts" | "Website Management" | "Workforce" | "Roles" | "My profile" | RequestPage;
+type Page = "Employees" | "Employee activity" | "Payroll" | "My payslips" | "Initial passwords" | "Employee accounts" | "Website Management" | "Workforce" | "Roles" | "My profile" | RequestPage;
 type PermissionGroup = { module: string; actions: string[] };
 type Role = {
   key: string; name: string; description: string; category: string; scope: string;
@@ -20,6 +20,29 @@ type Credentials = { employeeId: string; email: string; roleName: string; passwo
 type Directory = {
   hasNext: boolean;
   employees: { employeeId: string; name: string; department: string; team: string; active: boolean }[];
+};
+type EmployeeRow = {
+  employeeId: string; name: string; email: string; department: string; team: string;
+  designation?: string; active: boolean;
+};
+type EmployeeDirectory = { rows: EmployeeRow[]; total: number; page: number; pageSize: number; hasNext: boolean };
+type EmployeeDetails = {
+  employee: Employee & {
+    roleKey: string; roleName: string; reportingManager?: string; joiningDate?: string;
+    employmentType?: string; workMode?: string; personalEmail: string | null; mobile: string | null;
+    emergencyContact: { name: string; phone: string } | null;
+  };
+  sections: { attendance: boolean; payroll: boolean; tickets: boolean; activity: boolean };
+  attendance: {
+    _id: string; businessDate: string; checkedInAt: string; checkedOutAt?: string;
+    status: string; earlyExitReason?: string; totals: { elapsed: number; breaks: number; net: number };
+  }[];
+  payroll: { _id: string; month: string; gross: number; net: number; issuedAt?: string }[];
+  tickets: {
+    _id: string; title: string; description: string; category: string; status: string; createdAt: string;
+    messages?: { body: string; createdAt: string }[];
+  }[];
+  activity: { _id: string; action: string; at: string; signedInAt?: string }[];
 };
 type AttendanceRoster = {
   date: string;
@@ -47,6 +70,11 @@ const attendanceLabels: Record<AttendanceRoster["employees"][number]["attendance
 const formatTime = new Intl.DateTimeFormat("en-IN", {
   hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata",
 });
+const formatDate = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeZone: "Asia/Kolkata" });
+const formatDuration = (milliseconds: number) => {
+  const minutes = Math.floor(milliseconds / 60000);
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+};
 
 function RoleCard({ role }: { role: Role }) {
   const groups = new Map<string, string[]>();
@@ -82,6 +110,71 @@ function RoleCard({ role }: { role: Role }) {
       </div>
     </details> : <p className="muted">No permissions</p>}
   </article>;
+}
+
+function EmployeeDetailsPanel({ details }: { details: EmployeeDetails }) {
+  const person = details.employee;
+  return <section className="panel employee-details" aria-labelledby="employee-details-title">
+    <div className="section-heading">
+      <div><h2 id="employee-details-title">{person.name} · {person.employeeId}</h2>
+        <p className="muted">{person.roleName} · {person.department} / {person.team}</p></div>
+      <span className="role-status">{person.status}</span>
+    </div>
+    <div className="profile-grid">
+      <section><h3>Personal and employment details</h3>
+        <dl className="profile-details">
+          <div><dt>Official email</dt><dd>{person.email}</dd></div>
+          <div><dt>Personal email</dt><dd>{person.personalEmail || "—"}</dd></div>
+          <div><dt>Mobile</dt><dd>{person.mobile || "—"}</dd></div>
+          <div><dt>Emergency contact</dt><dd>{person.emergencyContact ? `${person.emergencyContact.name} · ${person.emergencyContact.phone}` : "—"}</dd></div>
+          <div><dt>Designation</dt><dd>{person.designation || "—"}</dd></div>
+          <div><dt>Reporting manager</dt><dd>{person.reportingManager || "—"}</dd></div>
+          <div><dt>Joining date</dt><dd>{person.joiningDate || "—"}</dd></div>
+          <div><dt>Employment type / work mode</dt><dd>{[person.employmentType, person.workMode].filter(Boolean).join(" · ") || "—"}</dd></div>
+          <div><dt>Shift</dt><dd>{person.shift.name} · {person.shift.start}–{person.shift.end} IST</dd></div>
+        </dl>
+      </section>
+      {details.sections.attendance && <section>
+        <h3>Attendance · latest 31 days</h3>
+        {!details.attendance.length ? <p className="muted">No attendance records found.</p> :
+          <div className="table-wrap"><table><thead><tr><th>Date</th><th>Status</th><th>Check in</th><th>Check out</th><th>Net time</th></tr></thead>
+            <tbody>{details.attendance.map(row => <tr key={row._id}>
+              <td>{formatDate.format(new Date(`${row.businessDate}T00:00:00Z`))}</td>
+              <td>{row.status.replaceAll("-", " ")}</td>
+              <td>{formatTime.format(new Date(row.checkedInAt))}</td>
+              <td>{row.checkedOutAt ? formatTime.format(new Date(row.checkedOutAt)) : "—"}</td>
+              <td>{formatDuration(row.totals.net)}</td>
+            </tr>)}</tbody></table></div>}
+      </section>}
+    </div>
+    {details.sections.payroll && <section>
+      <h3>Payroll</h3>
+      {!details.payroll.length ? <p className="muted">No payslips found.</p> :
+        <div className="table-wrap"><table><thead><tr><th>Month</th><th>Gross</th><th>Net</th><th>Status</th></tr></thead>
+          <tbody>{details.payroll.map(row => <tr key={row._id}>
+            <td>{row.month}</td><td>₹{(row.gross / 100).toFixed(2)}</td><td>₹{(row.net / 100).toFixed(2)}</td>
+            <td>{row.issuedAt ? "Issued" : "Draft"}</td>
+          </tr>)}</tbody></table></div>}
+    </section>}
+    {details.sections.tickets && <section>
+      <h3>Support tickets</h3>
+      {!details.tickets.length ? <p className="muted">No support tickets found.</p> :
+        <div className="requests-list">{details.tickets.map(ticket => <article className="role-card" key={ticket._id}>
+          <header className="role-card-header"><h4>{ticket.title}</h4><span className="role-status">{ticket.status.replaceAll("-", " ")}</span></header>
+          <p className="muted">{ticket.category} · {formatDate.format(new Date(ticket.createdAt))}</p>
+          <p>{ticket.description}</p>
+          {!!ticket.messages?.length && <div className="ticket-messages">{ticket.messages.map((entry, index) =>
+            <p key={`${entry.createdAt}-${index}`}><span className="muted">{formatDate.format(new Date(entry.createdAt))} · </span>{entry.body}</p>)}</div>}
+        </article>)}</div>}
+    </section>}
+    {details.sections.activity && <section>
+      <h3>Account activity · latest 50 events</h3>
+      {!details.activity.length ? <p className="muted">No activity records found.</p> :
+        <div className="table-wrap"><table><thead><tr><th>Event</th><th>Date and time (IST)</th></tr></thead>
+          <tbody>{details.activity.map(row => <tr key={row._id}><td>{row.action}</td>
+            <td>{formatDate.format(new Date(row.at))} · {formatTime.format(new Date(row.at))}</td></tr>)}</tbody></table></div>}
+    </section>}
+  </section>;
 }
 
 function PermissionMatrix({ groups, selected, onChange }: {
@@ -150,15 +243,18 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
 }) {
   const exit = useEarlyExit();
   const isSuperAdmin = employee.role === "super-admin";
+  const isHRTools = isSuperAdmin || employee.roleKey === "hr";
+  const canViewEmployees = isSuperAdmin || can(employee, "employee.view");
   const canViewWorkforce = isSuperAdmin || employee.permissions?.includes("attendance.view");
   const canManageRoles = employee.permissions?.includes("role.manage") ?? isSuperAdmin;
   const isTL = employee.roleKey === "team-leader";
   const canProvision = isSuperAdmin || (isTL && can(employee, "employee.create")) || (employee.scope === "organization" &&
     can(employee, "employee.create") && can(employee, "employee.assign"));
   const pages: Page[] = [
+    ...(canViewEmployees ? ["Employees" as const] : []),
     ...(canViewWorkforce ? ["Workforce" as const] : []),
     ...(canProvision && !isSuperAdmin ? ["Employee accounts" as const] : []),
-    ...(employee.roleKey === "hr" ? ["Employee activity" as const, "Payroll" as const] : []),
+    ...(isHRTools ? ["Employee activity" as const, "Payroll" as const] : []),
     ...(!isSuperAdmin ? ["My payslips" as const] : []),
     ...(isSuperAdmin ? ["Initial passwords" as const] : []),
     ...(canManageRoles ? ["Roles" as const] : []),
@@ -170,6 +266,18 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
   const [page, setPage] = useState<Page>(pages[0]);
   const [directory, setDirectory] = useState<Directory | null>(null);
   const [rosterPage, setRosterPage] = useState(1);
+  const [employeeDirectory, setEmployeeDirectory] = useState<EmployeeDirectory | null>(null);
+  const [employeePage, setEmployeePage] = useState(1);
+  const [directorySearch, setDirectorySearch] = useState("");
+  const [directoryDepartment, setDirectoryDepartment] = useState("");
+  const [directoryTeam, setDirectoryTeam] = useState("");
+  const [directoryStatus, setDirectoryStatus] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
+  const [appliedDirectoryDepartment, setAppliedDirectoryDepartment] = useState("");
+  const [appliedDirectoryTeam, setAppliedDirectoryTeam] = useState("");
+  const [appliedDirectoryStatus, setAppliedDirectoryStatus] = useState("");
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState("");
+  const [employeeDetails, setEmployeeDetails] = useState<EmployeeDetails | null>(null);
   const [revision, setRevision] = useState(0);
   const [roles, setRoles] = useState<Role[] | null>(null);
   const [permissionGroups, setPermissionGroups] = useState<PermissionGroup[]>([]);
@@ -182,11 +290,13 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
   const [filterDepartment, setFilterDepartment] = useState("");
   const [filterTeam, setFilterTeam] = useState("");
   const [filterEmployeeId, setFilterEmployeeId] = useState("");
+  const [filterAttendanceSearch, setFilterAttendanceSearch] = useState("");
   const [appliedDate, setAppliedDate] = useState(today);
   const [appliedStatus, setAppliedStatus] = useState("");
   const [appliedDepartment, setAppliedDepartment] = useState("");
   const [appliedTeam, setAppliedTeam] = useState("");
   const [appliedEmployeeId, setAppliedEmployeeId] = useState("");
+  const [appliedAttendanceSearch, setAppliedAttendanceSearch] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -202,7 +312,25 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       if (cause instanceof ApiError && cause.status === 401) onLogout();
       else setError(message(cause));
     }
-    if (page === "Workforce" && isSuperAdmin) {
+    if (page === "Employees") {
+      const query = new URLSearchParams({ page: String(employeePage) });
+      if (appliedSearch) query.set("search", appliedSearch);
+      if (appliedDirectoryDepartment) query.set("department", appliedDirectoryDepartment);
+      if (appliedDirectoryTeam) query.set("team", appliedDirectoryTeam);
+      if (appliedDirectoryStatus) query.set("status", appliedDirectoryStatus);
+      setEmployeeDirectory(null);
+      void api<EmployeeDirectory>(`/employees?${query.toString()}`).then(data => {
+        if (active) setEmployeeDirectory(data);
+      }).catch(fail);
+      if (selectedEmployeeId) {
+        setEmployeeDetails(null);
+        void api<EmployeeDetails>(`/employees/${encodeURIComponent(selectedEmployeeId)}/details`).then(data => {
+          if (active) setEmployeeDetails(data);
+        }).catch(fail);
+      } else {
+        setEmployeeDetails(null);
+      }
+    } else if (page === "Workforce" && isSuperAdmin) {
       void api<Directory>(`/management/workforce?page=${rosterPage}`).then(data => {
         if (active) setDirectory(data);
       }).catch(fail);
@@ -212,6 +340,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       if (appliedDepartment) query.set("department", appliedDepartment);
       if (appliedTeam) query.set("team", appliedTeam);
       if (appliedEmployeeId) query.set("employeeId", appliedEmployeeId);
+      if (appliedAttendanceSearch) query.set("search", appliedAttendanceSearch);
       void api<AttendanceRoster>(`/management/attendance?${query.toString()}`).then((data) => {
         if (active) setRoster(data);
       }).catch(fail);
@@ -232,7 +361,9 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       }).catch(fail);
     }
     return () => { active = false; };
-  }, [page, isSuperAdmin, isTL, canProvision, canManageRoles, appliedDate, appliedStatus, appliedDepartment, appliedTeam, appliedEmployeeId, rosterPage, revision, onLogout]);
+  }, [page, isSuperAdmin, isTL, canProvision, canManageRoles, appliedDate, appliedStatus, appliedDepartment, appliedTeam, appliedEmployeeId, rosterPage,
+    employeePage, appliedSearch, appliedDirectoryDepartment, appliedDirectoryTeam, appliedDirectoryStatus, selectedEmployeeId,
+    appliedAttendanceSearch, revision, onLogout]);
 
   async function submit<T>(
     path: string, body: object, method: string, success: string, form?: HTMLFormElement, afterSuccess?: (result: T) => void,
@@ -313,7 +444,9 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
         {pages.map((item) =>
         <button key={item} className={page === item ? "selected" : ""} aria-current={page === item ? "page" : undefined}
           disabled={busy}
-          onClick={() => { setPage(item); setAccountRole(""); if (page !== item) setRoles(null); setError(""); setNotice(""); if (page !== item) setCredentials(null); }}>{item}</button>)}</nav>
+          onClick={() => { setPage(item); setAccountRole(""); if (page !== item) setRoles(null); setError(""); setNotice(""); if (page !== item) {
+            setCredentials(null); setSelectedEmployeeId(""); setEmployeeDetails(null);
+          } }}>{item}</button>)}</nav>
       <div className="sidebar-foot"><div><strong>{employee.name}</strong><small>{employee.roleName ?? "Super Admin"}</small></div></div>
     </aside>
     <div className="content">
@@ -324,12 +457,67 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
         <div className="page-title"><h1>{page}</h1></div>
         {error && <p className="error" role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
-        {!isSuperAdmin && page === pages[0] && <div style={{ marginBottom: "1rem" }}>{attendance}</div>}
-        {page === "Employee activity" && employee.roleKey === "hr" && <ActivityReport />}
-        {page === "Payroll" && employee.roleKey === "hr" && <Payroll />}
+        {!isSuperAdmin && page === "Workforce" && <div style={{ marginBottom: "1rem" }}>{attendance}</div>}
+        {page === "Employee activity" && isHRTools && <ActivityReport />}
+        {page === "Payroll" && isHRTools && <Payroll />}
         {page === "My payslips" && <MyPayslips />}
         {page === "Initial passwords" && isSuperAdmin && <InitialPasswords />}
         {page === "Website Management" && <Website />}
+        {page === "Employees" && canViewEmployees && <section className="panel employee-directory">
+          <div className="section-heading"><div><h2>Employee directory</h2>
+            <p className="muted">Search and filter people in your assigned access scope.</p></div>
+            <button className="secondary" onClick={() => setRevision(value => value + 1)}>Refresh</button></div>
+          <form className="profile-grid" onSubmit={(event) => {
+            event.preventDefault();
+            setEmployeePage(1);
+            setAppliedSearch(directorySearch.trim());
+            setAppliedDirectoryDepartment(directoryDepartment.trim());
+            setAppliedDirectoryTeam(directoryTeam.trim());
+            setAppliedDirectoryStatus(directoryStatus);
+            setSelectedEmployeeId("");
+          }}>
+            <label>Search employees<input type="search" maxLength={120} value={directorySearch}
+              placeholder="ID, name, email or designation" onChange={event => setDirectorySearch(event.target.value)} /></label>
+            <label>Department<input maxLength={120} value={directoryDepartment}
+              onChange={event => setDirectoryDepartment(event.target.value)} /></label>
+            <label>Team<input maxLength={120} value={directoryTeam}
+              onChange={event => setDirectoryTeam(event.target.value)} /></label>
+            <label>Account status<select value={directoryStatus} onChange={event => setDirectoryStatus(event.target.value)}>
+              <option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option>
+            </select></label>
+            <div className="actions">
+              <button className="primary">Apply filters</button>
+              <button type="button" className="ghost" onClick={() => {
+                setDirectorySearch(""); setDirectoryDepartment(""); setDirectoryTeam(""); setDirectoryStatus("");
+                setAppliedSearch(""); setAppliedDirectoryDepartment(""); setAppliedDirectoryTeam(""); setAppliedDirectoryStatus("");
+                setEmployeePage(1); setSelectedEmployeeId("");
+              }}>Clear filters</button>
+            </div>
+          </form>
+          {!employeeDirectory && !error && <p className="muted">Loading employees…</p>}
+          {employeeDirectory && <>
+            <p className="muted">{employeeDirectory.total} employee{employeeDirectory.total === 1 ? "" : "s"} found.</p>
+            {employeeDirectory.rows.length ? <div className="table-wrap"><table>
+              <thead><tr><th>Employee</th><th>Department</th><th>Team</th><th>Designation</th><th>Status</th><th>Details</th></tr></thead>
+              <tbody>{employeeDirectory.rows.map(row => <tr key={row.employeeId}>
+                <td>{row.name} · {row.employeeId}<div className="muted">{row.email}</div></td>
+                <td>{row.department}</td><td>{row.team}</td><td>{row.designation || "—"}</td>
+                <td>{row.active ? "Active" : "Inactive"}</td>
+                <td><button className="secondary" onClick={() => { setError(""); setSelectedEmployeeId(row.employeeId); }}>
+                  {selectedEmployeeId === row.employeeId ? "Refresh details" : "View details"}
+                </button></td>
+              </tr>)}</tbody>
+            </table></div> : <p className="muted">No employees match these filters.</p>}
+            <div className="actions">
+              <button className="secondary" disabled={employeePage === 1} onClick={() => setEmployeePage(employeePage - 1)}>Previous</button>
+              <span className="muted">Page {employeeDirectory.page}</span>
+              <button className="secondary" disabled={!employeeDirectory.hasNext}
+                onClick={() => setEmployeePage(employeePage + 1)}>Next</button>
+            </div>
+          </>}
+          {selectedEmployeeId && !employeeDetails && !error && <p className="muted">Loading employee details…</p>}
+          {employeeDetails && <EmployeeDetailsPanel details={employeeDetails} />}
+        </section>}
         {page === "Workforce" && isSuperAdmin && <section className="panel">
           <div className="section-heading"><h2>Employee directory</h2>
             <button className="secondary" onClick={() => setRevision(value => value + 1)}>Refresh</button></div>
@@ -349,7 +537,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
           </>}
         </section>}
         {page === "Workforce" && !isSuperAdmin && <section className="panel">
-          <div className="section-heading"><h2>{isTL ? "Agent attendance across all teams" : "Organization attendance"}</h2>
+          <div className="section-heading"><h2>{isTL ? "Agent attendance for my team" : "Organization attendance"}</h2>
             <button className="secondary" onClick={() => setRevision((value) => value + 1)}>Refresh</button></div>
           <div className="profile-grid" style={{ marginBlock: "1rem" }}>
             <label>Business date<input type="date" value={filterDate} onChange={(event) => setFilterDate(event.target.value)} /></label>
@@ -360,6 +548,8 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
             <label>Department<input value={filterDepartment} onChange={(event) => setFilterDepartment(event.target.value)} maxLength={120} /></label>
             <label>Team<input value={filterTeam} onChange={(event) => setFilterTeam(event.target.value)} maxLength={120} /></label>
             <label>Employee ID<input value={filterEmployeeId} onChange={(event) => setFilterEmployeeId(event.target.value)} maxLength={80} /></label>
+            <label>Search employee<input type="search" value={filterAttendanceSearch} maxLength={120}
+              placeholder="Name, ID or email" onChange={(event) => setFilterAttendanceSearch(event.target.value)} /></label>
             <button className="secondary" onClick={() => {
               setRosterPage(1);
               setAppliedDate(filterDate);
@@ -367,6 +557,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
               setAppliedDepartment(filterDepartment);
               setAppliedTeam(filterTeam);
               setAppliedEmployeeId(filterEmployeeId);
+              setAppliedAttendanceSearch(filterAttendanceSearch.trim());
             }}>Apply filters</button>
           </div>
           {roster && <><p className="muted">Attendance for {roster.date} · times shown in Asia/Kolkata</p>

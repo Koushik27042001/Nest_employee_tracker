@@ -113,6 +113,7 @@ function Statement({ slip }: { slip: Slip }) {
 export function Payroll() {
   const [month, setMonth] = useState(currentMonth);
   const [selected, select] = useState("");
+  const [employeeSearch, setEmployeeSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [notice, notify] = useState("");
@@ -159,9 +160,12 @@ export function Payroll() {
     <section className="panel hr-panel">
       <div className="hr-controls">
         <label>Pay month<input type="month" disabled={busy} value={month} onChange={e => { setMonth(e.target.value); choose(""); }} /></label>
+        <label>Search employees<input type="search" value={employeeSearch} maxLength={120}
+          placeholder="Employee ID or name" onChange={e => setEmployeeSearch(e.target.value)} /></label>
         <label>Employee<select disabled={busy || !data} value={selected} onChange={e => choose(e.target.value)}>
           <option value="">Choose an employee</option>
-          {data?.people.map(row => <option key={row._id} value={row._id}>{row.employeeId} - {row.name}</option>)}
+          {data?.people.filter(row => `${row.employeeId} ${row.name}`.toLowerCase().includes(employeeSearch.trim().toLowerCase()))
+            .map(row => <option key={row._id} value={row._id}>{row.employeeId} - {row.name}</option>)}
         </select></label>
         <button className="secondary" disabled={busy} onClick={() => { setDirty(false); choose(""); refresh(); }}>Refresh</button>
         <button className="secondary" disabled={!data?.slips.length} onClick={() => download("payroll-" + month, [

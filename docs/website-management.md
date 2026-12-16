@@ -2,6 +2,8 @@
 
 NEST_INDIA is a static GitHub Pages site. The Tracker API writes to the existing MONGODB_URI database through WebsiteRecord (websiterecords). No browser has database credentials. The module is in apps/api/src/website. The workforce router provides the signed cookie session, revocation checks, CSRF, role resolver and shared rate limits. The public router uses an active employee lookup for feedback. Keep these dependencies behind adapters if extracting the module later.
 
+The role-protected Website Management dashboard groups review moderation, private employee-linked feedback, enquiries, blogs, vacancies, site content, applications, and interviews. Admins can publish a public testimonial only by approving a submission with explicit `publishConsent`; employee-linked feedback remains private and appears only to the reviewed employee after approval. Published articles are served only when their status is approved.
+
 ## Production custom-domain deployment
 
 The tracker portal at https://portal.nestindia.net uses the API at https://api.nestindia.net. Set Render `WEB_ORIGIN` to `https://portal.nestindia.net`, `WEBSITE_ORIGIN` to `https://nestindia.net`, and `CROSS_SITE_COOKIES` to `true`. Set the Tracker Pages variable `VITE_API_ORIGIN` to `https://api.nestindia.net` and rebuild Pages so the API address is included in the JavaScript bundle. The previous GitHub Pages origin is not authorized by this single-origin CORS configuration.
@@ -25,7 +27,7 @@ Verify both DNS records and TLS certificates and check the API readiness endpoin
 | Tracker API | CROSS_SITE_COOKIES | true |
 | Tracker API | TURNSTILE_SECRET | Matching private widget secret |
 | Tracker API | WEBSITE_REVIEW_EMPLOYEES | Comma-separated public opt-in Tracker employee IDs with exact case |
-| Tracker API | RESEND_API_KEY and EMAIL_FROM | Optional Resend secret and verified sender for business@nestindia.net |
+| Tracker API | RESEND_API_KEY and EMAIL_FROM | Resend API key and verified sender required for password-reset email and optional website enquiry email |
 | Tracker Pages variable | VITE_API_ORIGIN | https://api.nestindia.net |
 | Website Pages variables | API_ORIGIN and PORTAL_ORIGIN | https://api.nestindia.net and https://portal.nestindia.net respectively |
 | Website Pages variable | TURNSTILE_SITE_KEY | Public widget key |

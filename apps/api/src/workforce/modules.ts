@@ -1,18 +1,21 @@
 import { createHash, randomBytes } from "node:crypto";
-import bcrypt from "bcrypt";
 import { isObjectIdOrHexString } from "mongoose";
 import type { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import type { Cloudinary } from "../cloudinary.ts";
 import { attachmentBody, readSubmission, saveSubmission, sendAttachment, uploadAttachment } from "./attachments.ts";
-import { assignableRole, mayDelegateRole, provisionEmployee, rosterEmployees, scopedEmployees, workforceAccess } from "./management.ts";
+import {
+  assignableRole, employeeTextSearch, mayDelegateRole, provisionEmployee, rosterEmployees, scopedEmployees, workforceAccess,
+} from "./management.ts";
+import { Activity, Payslip } from "./hr.ts";
 import {
   AccountActivationToken, Announcement, AuditLog, AttendanceCorrection, Campaign,
   CollectionRecord, Department, Holiday, LeaveBalance, LeavePolicy, LeaveRequest,
-  Notification, PasswordResetToken, Project, Shift, ShiftAssignment, SupportTicket,
+  Notification, Project, Shift, ShiftAssignment, SupportTicket,
   SystemSetting, Team,
 } from "./models.ts";
 import { Employee, Attendance } from "./models.ts";
+import { attendanceTotals } from "./time.ts";
 
 function audit(request: Request & { employeeId?: string }, action: string, resourceType: string, resourceId?: string, details?: unknown) {
   const employee = request.app.locals._unused as { employeeId?: string } | undefined;
@@ -61,42 +64,6 @@ async function ticketVisibility(actor: InstanceType<typeof Employee>, permission
 }
 
 export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, initialSecret?: string) {
-  router.post("/auth/forgot-password", async (request, response) => {
-    const input = z.object({ identifier: z.string().trim().min(1).max(254) }).strict().safeParse(request.body);
-    if (input.success) {
-      const employee = await Employee.findOne({
-        $or: [{ employeeId: input.data.identifier.toUpperCase() }, { email: input.data.identifier.toLowerCase() }],
-        active: true,
-      }).select("_id");
-      if (employee) {
-        const raw = randomBytes(32).toString("hex");
-        await PasswordResetToken.deleteMany({ employee: employee._id, usedAt: null });
-        await PasswordResetToken.create({
-          employee: employee._id,
-          digest: createHash("sha256").update(raw).digest("hex"),
-          expiresAt: new Date(Date.now() + 60 * 60 * 1000),
-        });
-      }
-    }
-    response.status(202).json({ data: { message: "If the account exists, password reset instructions have been sent." } });
-  });
-
-  router.post("/auth/reset-password", async (request, response) => {
-    const input = z.object({
-      token: z.string().regex(/^[a-f0-9]{64}$/u),
-      newPassword: z.string().min(14).refine((value) => Buffer.byteLength(value) <= 72),
-    }).strict().safeParse(request.body);
-    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Invalid reset request." } });
-    const digest = createHash("sha256").update(input.data.token).digest("hex");
-    const now = new Date();
-    const token = await PasswordResetToken.findOne({ digest, usedAt: null, expiresAt: { $gt: now } });
-    if (!token) return response.status(400).json({ error: { code: "INVALID_OR_EXPIRED_TOKEN", message: "The reset link is invalid or expired." } });
-    const passwordHash = await bcrypt.hash(input.data.newPassword, 12);
-    await Employee.updateOne({ _id: token.employee }, { $set: { passwordHash }, $unset: { initialPasswordNonce: 1 }, $inc: { authVersion: 1 } });
-    await PasswordResetToken.updateOne({ _id: token._id, usedAt: null }, { $set: { usedAt: now } });
-    response.sendStatus(204);
-  });
-
   router.get("/auth/sessions", async (_request, response) => {
     response.json({ data: { active: true, absoluteLifetimeMinutes: 720, renewalEnabled: true } });
   });
@@ -139,17 +106,82 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
   }).strict();
 
   router.get("/employees", requirePermission("employee.view"), async (request, response) => {
-    const paging = paginatedQuery(request.query as Record<string, unknown>);
-    if (!paging) return response.status(400).json({ error: { code: "INVALID_PAGE", message: "Enter a valid page number." } });
+    const query = z.object({
+      page: z.coerce.number().int().min(1).max(100000).default(1),
+      search: z.string().trim().max(120).optional(),
+      department: z.string().trim().max(120).optional(),
+      team: z.string().trim().max(120).optional(),
+      status: z.enum(["active", "inactive"]).optional(),
+    }).safeParse(request.query);
+    if (!query.success) return response.status(400).json({ error: { code: "INVALID_FILTER", message: "Check the employee filters and try again." } });
     const employee = response.locals.employee;
     const access = await workforceAccess(employee);
-    const match = await rosterEmployees(employee, access.scope);
-    const fields = access.roleKey === "team-leader" ? "employeeId name email department team designation active shift workforceRole" : "";
+    const filters: Record<string, unknown>[] = [await rosterEmployees(employee, access.scope)];
+    if (query.data.department) filters.push({ department: query.data.department });
+    if (query.data.team) filters.push({ team: query.data.team });
+    if (query.data.status) filters.push({ active: query.data.status === "active" });
+    if (query.data.search) filters.push(employeeTextSearch(query.data.search));
+    const match = { $and: filters };
+    const pageSize = 50;
+    const page = query.data.page;
     const [rows, total] = await Promise.all([
-      Employee.find(match as never).select(fields).sort({ employeeId: 1 }).skip((paging.page - 1) * paging.pageSize).limit(paging.pageSize).lean(),
+      Employee.find(match as never).select("employeeId name email department team designation active shift workforceRole")
+        .sort({ employeeId: 1 }).skip((page - 1) * pageSize).limit(pageSize + 1).lean(),
       Employee.countDocuments(match as never),
     ]);
-    response.json({ data: { rows, total, page: paging.page, pageSize: paging.pageSize } });
+    response.json({ data: { rows: rows.slice(0, pageSize), total, page, pageSize, hasNext: rows.length > pageSize } });
+  });
+
+  router.get("/employees/:employeeId/details", requirePermission("employee.view"), async (request, response) => {
+    const actor = response.locals.employee;
+    const access = await workforceAccess(actor);
+    const employeeId = String(request.params.employeeId).trim().toUpperCase();
+    const employeeScope = await rosterEmployees(actor, access.scope);
+    const person = await Employee.findOne({ ...employeeScope, employeeId })
+      .select("employeeId name email department team designation reportingManager joiningDate employmentType workMode personalEmail mobile emergencyContact active shift workforceRole");
+    if (!person) return response.status(404).json({ error: { code: "EMPLOYEE_NOT_FOUND", message: "Employee not found in your access scope." } });
+
+    const targetAccess = await workforceAccess(person);
+    const hrAccess = actor.role === "super-admin" || access.roleKey === "hr";
+    const canViewAttendance = actor.role === "super-admin" || access.permissions.includes("attendance.view");
+    const [attendance, payroll, tickets, activity] = await Promise.all([
+      canViewAttendance ? Attendance.find({ employee: person._id }).sort({ businessDate: -1, checkedInAt: -1 })
+        .limit(31).select("businessDate checkedInAt checkedOutAt status breaks earlyExitReason").lean() : [],
+      hrAccess ? Payslip.find({ employee: person._id }).sort({ month: -1 }).limit(24).lean() : [],
+      hrAccess ? SupportTicket.find({ owner: person._id }).sort({ createdAt: -1 }).limit(50)
+        .select("title description category status createdAt messages").lean() : [],
+      hrAccess ? Activity.find({ employee: person._id }).sort({ at: -1 }).limit(50).lean() : [],
+    ]);
+
+    await AuditLog.create({
+      actorId: actor.employeeId,
+      action: "employee.details.view",
+      resourceType: "employee",
+      resourceId: person.employeeId,
+    });
+
+    const now = new Date();
+    response.json({ data: {
+      employee: {
+        role: person.role,
+        employeeId: person.employeeId, name: person.name, email: person.email,
+        department: person.department, team: person.team, designation: person.designation,
+        reportingManager: person.reportingManager, joiningDate: person.joiningDate,
+        employmentType: person.employmentType, workMode: person.workMode, shift: person.shift,
+        roleKey: targetAccess.roleKey, roleName: targetAccess.roleName,
+        status: person.active ? "Active" : "Inactive",
+        personalEmail: person.personalEmail ?? null, mobile: person.mobile ?? null,
+        emergencyContact: person.emergencyContact?.name && person.emergencyContact.phone
+          ? person.emergencyContact : null,
+      },
+      sections: {
+        attendance: canViewAttendance, payroll: hrAccess, tickets: hrAccess, activity: hrAccess,
+      },
+      attendance: attendance.map((record) => ({ ...record, totals: attendanceTotals(record, now) })),
+      payroll,
+      tickets,
+      activity,
+    } });
   });
 
   router.post("/employees", requirePermission("employee.create"), async (request, response) => {

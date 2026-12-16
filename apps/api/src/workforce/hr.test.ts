@@ -6,10 +6,10 @@ import { Employee } from "./models.ts";
 
 const person = new Employee({ role: "employee", employeeId: "AGT1", name: "Sample Agent", department: "Sales", team: "West" });
 const draft = { employee: person.id, month: "2026-12", revision: 0, basic: 100001, allowances: 2500, bonus: 1, deductions: 300 };
-function appFor(workforceRole: string) {
+function appFor(workforceRole: string, role = "employee") {
   const app = express();
   app.use(express.json(), (_request, response, next) => {
-    response.locals.employee = { _id: person._id, employeeId: "HR01", role: "employee", workforceRole };
+    response.locals.employee = { _id: person._id, employeeId: "HR01", role, workforceRole };
     next();
   });
   const router = express.Router();
@@ -25,6 +25,26 @@ it.each(["calling-agent", "team-leader", "admin", "floor-admin", "am"])("denies 
   await request(app).get("/hr/payroll?month=2026-12").expect(403);
   await request(app).put("/hr/payroll").send(draft).expect(403);
   await request(app).post("/hr/payroll/" + person.id + "/issue").send({ revision: 1 }).expect(403);
+});
+
+it("allows Super Admin to inspect attendance activity and payroll", async () => {
+  const app = appFor("super-admin", "super-admin");
+  const rows = { sort: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([]) };
+  const activity = vi.spyOn(Activity, "find").mockReturnValue(rows as never);
+  const people = { select: vi.fn().mockReturnThis(), sort: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([]) };
+  const employees = vi.spyOn(Employee, "find").mockReturnValue(people as never);
+  const slips = vi.spyOn(Payslip, "find").mockReturnValue(rows as never);
+  try {
+    await request(app).get("/hr/activity?kind=sessions&month=2026-12").expect(200);
+    await request(app).get("/hr/payroll?month=2026-12").expect(200);
+    expect(activity).toHaveBeenCalled();
+    expect(employees).toHaveBeenCalledWith({ role: "employee", archived: { $ne: true } });
+    expect(slips).toHaveBeenCalledWith({ month: "2026-12" });
+  } finally {
+    activity.mockRestore();
+    employees.mockRestore();
+    slips.mockRestore();
+  }
 });
 
 it("calculates integer paise and rejects invalid amounts, months and injected totals", () => {

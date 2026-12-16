@@ -26,6 +26,10 @@ services:
         sync: false
       - key: WEBSITE_REVIEW_EMPLOYEES
         sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
       - key: CROSS_SITE_COOKIES
         value: "true"
       - key: JWT_SECRET

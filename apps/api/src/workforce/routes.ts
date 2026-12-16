@@ -4,6 +4,7 @@ import { publicRoutes, adminRoutes } from "../website/routes.ts";
 import bcrypt from "bcrypt";
 import { parse as parseCookie } from "cookie";
 import { json, Router } from "express";
+import pino from "pino";
 import { z } from "zod";
 import { employeeRateLimitKey, sharedRateLimit } from "../rate-limit.ts";
 import { loginTime, csrfCookie, jwtAuth, jwtCookie, newCsrfToken, nowSeconds } from "./jwt.ts";
@@ -17,6 +18,7 @@ import type { Cloudinary } from "../cloudinary.ts";
 import { matchesSuperAdmin } from "./super-admin.ts";
 import type { SuperAdminIdentity } from "./super-admin.ts";
 import { attendanceTotals, businessDate } from "./time.ts";
+import { passwordResetEmailConfigured, sendPasswordResetEmail } from "./password-reset-email.ts";
 
 const passwordInput = z.string().min(1).refine((value) => Buffer.byteLength(value) <= 72);
 const authInput = z.object({
@@ -33,6 +35,7 @@ const exitInput = z.object({ reason: z.string().trim().min(1).max(300).optional(
 const checkoutInput = exitInput.extend({ closeBreak: z.boolean().optional() });
 const fullShift = 8 * 60 * 60 * 1000;
 const dummyHash = bcrypt.hashSync(newCsrfToken(), 12);
+const logger = pino();
 
 function error(status: number, code: string, message: string) {
   return { status, body: { error: { code, message } } };
@@ -87,9 +90,23 @@ export function workforceRoutes(options: {
   partitionedCookies?: boolean;
   cloudinary?: Cloudinary;
   superAdmin?: SuperAdminIdentity;
+  sendPasswordResetEmail?: (to: string, resetUrl: string) => Promise<void>;
 }) {
   const router = Router();
   const auth = jwtAuth(options.secret);
+  const resetSourceLimit = sharedRateLimit(
+    "password-reset-source", 20, 15 * 60_000, "Too many password reset requests. Try again later.",
+  );
+  const resetAccountLimit = sharedRateLimit(
+    "password-reset-account", 5, 60 * 60_000, "Too many password reset requests. Try again later.",
+    { keyGenerator: (request) => {
+      const identifier = typeof request.body?.identifier === "string" ? request.body.identifier.trim().toLowerCase() : "";
+      return `identifier:${identifier}`;
+    } },
+  );
+  const resetTokenLimit = sharedRateLimit(
+    "password-reset-token", 10, 15 * 60_000, "Too many password reset attempts. Try again later.",
+  );
   const partitioned = options.secure && options.partitionedCookies === true;
   const cookie = { httpOnly: true, sameSite: partitioned ? "none" as const : "lax" as const, partitioned, secure: options.secure, path: "/" };
   router.use((_request, response, next) => {
@@ -105,36 +122,71 @@ export function workforceRoutes(options: {
     response.locals.csrf = cookies[csrfCookie];
     next();
   });
-  router.post("/auth/forgot-password", async (request, response) => {
+  router.post("/auth/forgot-password", resetSourceLimit, resetAccountLimit, async (request, response) => {
+    if (!options.sendPasswordResetEmail && !passwordResetEmailConfigured()) {
+      logger.error("Password reset email is not configured");
+      return response.status(503).json({
+        error: { code: "PASSWORD_RESET_UNAVAILABLE", message: "Password reset is temporarily unavailable. Contact your administrator." },
+      });
+    }
     const input = z.object({ identifier: z.string().trim().min(1).max(254) }).strict().safeParse(request.body);
     if (input.success) {
       const employee = await Employee.findOne({
         $or: [{ employeeId: input.data.identifier.toUpperCase() }, { email: input.data.identifier.toLowerCase() }],
         active: true,
-      }).select("_id");
+      }).select("_id email");
       if (employee) {
         const raw = randomBytes(32).toString("hex");
-        await PasswordResetToken.deleteMany({ employee: employee._id, usedAt: null });
+        const now = new Date();
+        await PasswordResetToken.updateMany(
+          { employee: employee._id, usedAt: null },
+          { $set: { usedAt: now } },
+        );
         await PasswordResetToken.create({
           employee: employee._id,
           digest: createHash("sha256").update(raw).digest("hex"),
-          expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+          expiresAt: new Date(now.getTime() + 60 * 60 * 1000),
         });
+        const resetUrl = new URL("/", options.origin);
+        resetUrl.hash = `reset=${raw}`;
+        try {
+          await (options.sendPasswordResetEmail ?? sendPasswordResetEmail)(employee.email, resetUrl.href);
+        } catch (cause) {
+          logger.error({
+            errorName: cause instanceof Error ? cause.name : "UnknownError",
+            errorMessage: cause instanceof Error ? cause.message : "Unknown email delivery error",
+          }, "Password reset email delivery failed");
+        }
       }
     }
     response.status(202).json({ data: { message: "If the account exists, password reset instructions have been sent." } });
   });
-  router.post("/auth/reset-password", async (request, response) => {
+  router.post("/auth/reset-password", resetTokenLimit, async (request, response) => {
     const input = z.object({
       token: z.string().regex(/^[a-f0-9]{64}$/u),
       newPassword: z.string().min(14).refine((value) => Buffer.byteLength(value) <= 72),
     }).strict().safeParse(request.body);
     if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Invalid reset request." } });
     const digest = createHash("sha256").update(input.data.token).digest("hex");
-    const token = await PasswordResetToken.findOne({ digest, usedAt: null, expiresAt: { $gt: new Date() } });
+    const now = new Date();
+    const token = await PasswordResetToken.findOne({ digest, usedAt: null, expiresAt: { $gt: now } });
     if (!token) return response.status(400).json({ error: { code: "INVALID_OR_EXPIRED_TOKEN", message: "The reset link is invalid or expired." } });
-    await Employee.updateOne({ _id: token.employee }, { $set: { passwordHash: await bcrypt.hash(input.data.newPassword, 12) }, $unset: { initialPasswordNonce: 1 }, $inc: { authVersion: 1 } });
-    await PasswordResetToken.updateOne({ _id: token._id, usedAt: null }, { $set: { usedAt: new Date() } });
+    const passwordHash = await bcrypt.hash(input.data.newPassword, 12);
+    const claimed = await PasswordResetToken.findOneAndUpdate(
+      { _id: token._id, digest, usedAt: null, expiresAt: { $gt: now } },
+      { $set: { usedAt: now } },
+      { new: false },
+    );
+    if (!claimed) return response.status(400).json({ error: { code: "INVALID_OR_EXPIRED_TOKEN", message: "The reset link is invalid or expired." } });
+    const updated = await Employee.updateOne(
+      { _id: token.employee, active: true },
+      { $set: { passwordHash }, $unset: { initialPasswordNonce: 1 }, $inc: { authVersion: 1 } },
+    );
+    if (!updated.modifiedCount) return response.status(400).json({ error: { code: "INVALID_OR_EXPIRED_TOKEN", message: "The reset link is invalid or expired." } });
+    await PasswordResetToken.updateMany(
+      { employee: token.employee, usedAt: null },
+      { $set: { usedAt: now } },
+    );
     response.sendStatus(204);
   });
   router.post("/auth/activate-account", async (request, response) => {
