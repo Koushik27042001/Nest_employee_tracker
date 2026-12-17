@@ -1,5 +1,6 @@
 import { WebsiteRecord } from "./website/models.ts";
 import mongoose from "mongoose";
+import { setTimeout as delay } from "node:timers/promises";
 import pino from "pino";
 import { z } from "zod";
 import { createApp } from "./app.ts";
@@ -78,6 +79,7 @@ const app = createApp(config.WEB_ORIGIN, {
   websiteOrigin: config.WEBSITE_ORIGIN,
   trustProxy: config.TRUST_PROXY_HOPS,
   workforce,
+  readinessStage: () => draining ? "draining" : mongoose.connection.readyState !== 1 ? "connecting" : indexesReady ? "checking" : "indexing",
   workforceReady: () => !draining && indexesReady && mongoose.connection.readyState === 1,
   mongo: async () => {
     if (draining || !indexesReady || mongoose.connection.readyState !== 1 || !mongoose.connection.db) {
@@ -101,7 +103,7 @@ process.once("SIGTERM", shutdown);
 process.once("SIGINT", shutdown);
 
 try {
-  await mongoose.connect(config.MONGODB_URI, {
+  const connect = () => mongoose.connect(config.MONGODB_URI, {
     maxPoolSize: config.MONGODB_MAX_POOL_SIZE,
     minPoolSize: 0,
     waitQueueTimeoutMS: 10_000,
@@ -109,6 +111,18 @@ try {
     serverSelectionTimeoutMS: 5000,
     autoIndex: false,
   });
+  for (let attempt = 1; !draining; attempt++) {
+    try {
+      await connect();
+      break;
+    } catch (error) {
+      const retryable = error instanceof mongoose.Error.MongooseServerSelectionError ||
+        (error instanceof Error && "code" in error && ["EAI_AGAIN", "ETIMEOUT", "ECONNRESET", "ECONNREFUSED"].includes(String(error.code)));
+      if (!retryable || attempt >= 5) throw error;
+      logger.warn({ attempt }, "Database connection unavailable during startup, retrying");
+      await delay(Math.min(1000 * 2 ** (attempt - 1), 8000));
+    }
+  }
   const indexCreations = [
     () => Activity.createIndexes(),
     () => Payslip.createIndexes(),
@@ -139,10 +153,14 @@ try {
     () => SystemSetting.createIndexes(),
     ...payrollModels.map((payrollModel) => () => payrollModel.createIndexes()),
   ];
-  for (const createIndexes of indexCreations) {
-    await createIndexes();
+  // Bound concurrency below the smallest supported pool size.
+  for (let i = 0; !draining && i < indexCreations.length; i += 4) {
+    await Promise.all(indexCreations.slice(i, i + 4).map(createIndexes => createIndexes()));
   }
-  indexesReady = true;
+  if (!draining) {
+    indexesReady = true;
+    logger.info("Workforce API ready");
+  }
 } catch (error) {
   const errorDetails = error instanceof Error
     ? {

@@ -10,6 +10,7 @@ export interface Dependencies {
   websiteOrigin?: string;
   workforce?: Router;
   workforceReady?: () => boolean;
+  readinessStage?: () => "connecting" | "indexing" | "checking" | "draining";
   trustProxy?: number;
 }
 
@@ -39,7 +40,7 @@ export function createApp(webOrigin: string, dependencies: Dependencies) {
       ]);
       response.json({ data: { status: "ready" } });
     } catch {
-      response.status(503).json({ error: { code: "NOT_READY", message: "Service unavailable" } });
+      response.status(503).json({ error: { code: "NOT_READY", message: "Service unavailable", stage: dependencies.readinessStage?.() } });
     } finally {
       clearTimeout(deadline);
     }

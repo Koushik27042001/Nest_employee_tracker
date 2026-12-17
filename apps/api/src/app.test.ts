@@ -27,6 +27,23 @@ describe("service health", () => {
     await request(app).get("/health/live").expect(200);
   });
 
+  it("reports the startup stage without exposing errors or losing portal CORS", async () => {
+    const portal = "https://portal.nestindia.net";
+    const app = createApp(portal, {
+      mongo: async () => { throw new Error("private details"); },
+      readinessStage: () => "connecting",
+      workforce: Router(),
+      workforceReady: () => false,
+    });
+    const probe = await request(app).get("/health/ready").expect(503);
+    expect(probe.body.error.stage).toBe("connecting");
+    expect(probe.text).not.toContain("private details");
+    for (const path of ["session", "csrf-token"]) {
+      await request(app).get("/api/v1/auth/" + path).set("Origin", portal)
+        .expect(503).expect("Access-Control-Allow-Origin", portal).expect("Access-Control-Allow-Credentials", "true");
+    }
+  });
+
   it("grants browser access to the configured origin", async () => {
     const app = createApp(origin, { mongo: healthy });
     await request(app).get("/health/live").set("Origin", origin).expect("Access-Control-Allow-Origin", origin);
