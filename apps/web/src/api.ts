@@ -32,6 +32,7 @@ export function apiUrl(path: string) {
 }
 
 const services: Record<string, string> = {
+  holidays: "Holiday calendar",
   "auth/session": "Session verification", "auth/login": "Sign-in", "auth/csrf-token": "Account security",
   "auth/forgot-password": "Password reset", "auth/reset-password": "Password reset",
   auth: "Account access", attendance: "Attendance", breaks: "Break tracking",

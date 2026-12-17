@@ -385,14 +385,54 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
     const assignment = await ShiftAssignment.create({ employee: employee._id, shift: shift._id, effectiveFrom: input.data.effectiveFrom, effectiveTo: input.data.effectiveTo });
     response.status(201).json({ data: assignment });
   });
-  router.get("/holidays", requirePermission("shift.view"), async (_request, response) => {
+  // Holiday access is independent of HR's ability to edit shift assignments.
+  const calendarAccess = (edit: boolean) => async (_request: Request, response: Response, next: NextFunction) => {
+    const actor = response.locals.employee;
+    const access = await workforceAccess(actor);
+    if (access.roleKey === "hr" || (!edit && actor.role === "super-admin") ||
+        (actor.role !== "super-admin" && access.permissions.includes(edit ? "shift.manage" : "shift.view"))) return next();
+    response.status(403).json({ error: { code: "FORBIDDEN", message: "You do not have access to this holiday calendar action." } });
+  };
+  const holidayInput = z.object({
+    date: z.iso.date(), name: z.string().trim().min(1).max(120),
+    holidayCalendar: z.string().trim().min(1).max(120).default("default"),
+    active: z.boolean().default(true),
+  }).strict();
+  const holidayMissing = { error: { code: "HOLIDAY_NOT_FOUND", message: "Holiday no longer exists. Refresh the calendar." } };
+  const dateConflict = { error: { code: "HOLIDAY_EXISTS", message: "A holiday already exists on that date. Edit the existing holiday or choose another date." } };
+
+  router.get("/holidays", calendarAccess(false), async (_request, response) => {
     response.json({ data: await Holiday.find({ active: true }).sort({ date: 1 }).lean() });
   });
-  router.post("/holidays", requirePermission("shift.manage"), async (request, response) => {
-    const input = z.object({ date: z.iso.date(), name: z.string().trim().min(1).max(120), holidayCalendar: z.string().trim().max(120).default("default"), active: z.boolean().default(true) }).strict().safeParse(request.body);
-    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the holiday details." } });
-    const row = await Holiday.findOneAndUpdate({ date: input.data.date }, input.data, { upsert: true, new: true, setDefaultsOnInsert: true });
-    response.status(201).json({ data: row });
+  const saveHoliday = async (request: Request, response: Response) => {
+    const input = holidayInput.safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the holiday name, date and calendar." } });
+    const id = request.params.id;
+    if (id && !isObjectIdOrHexString(id)) return response.status(404).json(holidayMissing);
+    try {
+      const row = await Holiday.findOneAndUpdate(
+        id ? { _id: id, active: true } : { date: input.data.date, active: false },
+        { $set: input.data }, { upsert: !id, new: true, runValidators: true, setDefaultsOnInsert: true },
+      );
+      if (!row) return response.status(404).json(holidayMissing);
+      await AuditLog.create({ actorId: response.locals.employee.employeeId, action: id ? "holiday.update" : "holiday.create",
+        resourceType: "holiday", resourceId: String(row._id), details: input.data });
+      response.status(id ? 200 : 201).json({ data: row });
+    } catch (error) {
+      if (error && typeof error === "object" && "code" in error && error.code === 11000) return response.status(409).json(dateConflict);
+      throw error;
+    }
+  };
+  router.post("/holidays", calendarAccess(true), saveHoliday);
+  router.put("/holidays/:id", calendarAccess(true), saveHoliday);
+  router.delete("/holidays/:id", calendarAccess(true), async (request, response) => {
+    const id = request.params.id;
+    if (!isObjectIdOrHexString(id)) return response.status(404).json(holidayMissing);
+    const row = await Holiday.findOneAndDelete({ _id: id, active: true });
+    if (!row) return response.status(404).json(holidayMissing);
+    await AuditLog.create({ actorId: response.locals.employee.employeeId, action: "holiday.remove",
+      resourceType: "holiday", resourceId: String(row._id), details: { date: row.date, name: row.name, holidayCalendar: row.holidayCalendar } });
+    response.sendStatus(204);
   });
 
   router.get("/leave/policies", requirePermission("leave.view"), async (_request, response) => {

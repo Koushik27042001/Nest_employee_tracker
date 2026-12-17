@@ -1,0 +1,42 @@
+.holidays { display: grid; gap: 1.1rem; min-width: 0; }
+.holiday-intro, .holiday-toolbar, .holiday-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
+.holiday-intro, .holiday-toolbar { justify-content: space-between; }
+.holiday-intro { padding: 1.2rem 1.4rem; background: linear-gradient(105deg,#112a43,#18536a); color: white; border-radius: .9rem; }
+.holiday-intro small { color: #ffcb92; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+.holiday-intro p { margin: .35rem 0 0; overflow-wrap: anywhere; }
+.holiday-layout { display: grid; gap: 1rem; grid-template-columns: minmax(0,1.9fr) minmax(18rem,1fr); align-items: start; }
+.holiday-layout .panel { min-width: 0; padding: clamp(.7rem,1.6vw,1.4rem); }
+.holiday-toolbar { margin-bottom: 1rem; }
+.holiday-toolbar h2 { font-size: 1.1rem; margin: 0; }
+.holiday-toolbar .ghost { padding: .35rem .65rem; min-width: 2.25rem; }
+.holiday-toolbar .ghost[aria-label] { font-size: 1.35rem; line-height: 1; }
+.holiday-grid { display: grid; gap: .3rem; grid-template-columns: repeat(7,minmax(0,1fr)); }
+.holiday-grid > span { font-size: .8rem; font-weight: 600; color: var(--muted); text-align: center; padding-bottom: .45rem; }
+.holiday-grid button { display: flex; gap: .25rem; flex-direction: column; align-items: center; padding: .45rem .2rem; min-height: 4.8rem; border: 1px solid transparent; border-radius: .55rem; color: var(--navy); background: #f5f7fa; }
+.holiday-grid button > span { display: grid; place-items: center; min-width: 1.8rem; height: 1.8rem; border-radius: 50%; font-size: .9rem; font-weight: 600; }
+.holiday-grid button[aria-current="date"] > span { background: #163653; color: white; }
+.holiday-grid button.holiday-marked { background: #ffeedc; color: #8b420b; }
+.holiday-grid button:hover, .holiday-grid button[aria-pressed="true"] { border-color: #b7510b; box-shadow: inset 0 0 0 1px #b7510b; }
+.holiday-grid small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .74rem; font-weight: 700; }
+.holiday-selected { margin: 1rem 0 .35rem; font-size: .9rem; overflow-wrap: anywhere; }
+.holiday-year ul { display: grid; margin: 0; padding: 0; list-style: none; max-height: 32rem; overflow: auto; }
+.holiday-year li + li { border-top: 1px solid var(--border); }
+.holiday-year li button { display: flex; align-items: center; gap: .85rem; text-align: left; width: 100%; background: white; border: 0; padding: .8rem .25rem; color: var(--navy); font-size: .92rem; overflow-wrap: anywhere; }
+.holiday-year li button:hover { background: #f6f9fc; }
+.holiday-year time { display: grid; text-align: center; flex: 0 0 3rem; color: #964200; border-radius: .55rem; background: #fff0df; font-size: .75rem; padding: .35rem; text-transform: uppercase; }
+.holiday-year time strong { font-size: 1.2rem; }
+.holiday-year small { display: block; margin-top: .25rem; color: var(--muted); }
+.holiday-dialog { width: min(28rem,94vw); max-height: 90dvh; overflow: auto; overflow-wrap: anywhere; }
+.holiday-dialog form, .holiday-dialog label { display: grid; gap: .9rem; min-width: 0; }
+.holiday-dialog label { gap: .45rem; }
+.holiday-dialog input { width: 100%; min-width: 0; }
+.holiday-dialog .holiday-actions { justify-content: end; }
+.holiday-dialog .holiday-remove { margin-right: auto; color: #ab2626; }
+@media (min-width: 901px) { .sidebar nav { overflow-y: auto; min-height: 0; } }
+@media (max-width: 75rem) { .holiday-layout { grid-template-columns: minmax(0,1fr); } }
+@media (max-width: 38rem) {
+  .holiday-grid { gap: .15rem; }
+  .holiday-grid button { min-height: 3rem; padding: .18rem 0; gap: .1rem; }
+  .holiday-grid small { display: none; }
+  .holiday-marked::after { content: ""; width: .4rem; height: .4rem; background: #b7510b; border-radius: 50%; }
+}

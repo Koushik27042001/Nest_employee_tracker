@@ -3,7 +3,7 @@ import express from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { mayDelegateRole, mountManagementRoutes, scopedEmployees, scopeAllowsDelegation, workforceAccess, WorkforceRole } from "./management.ts";
-import { Attendance, AuditLog, Employee, LeaveRequest, SupportTicket } from "./models.ts";
+import { Attendance, AuditLog, Employee, Holiday, LeaveRequest, SupportTicket } from "./models.ts";
 import { Activity } from "./hr.ts";
 import { PayrollRecord } from "./payroll.ts";
 import { mountExtendedRoutes } from "./modules.ts";
@@ -62,6 +62,46 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     app.use(router);
     return app;
   }
+
+  it("lets HR manage payroll holidays while Super Admin can only read them", async () => {
+    const hr = appFor("employee", "hr");
+    const superAdmin = appFor("super-admin");
+    const holidays = [{ _id: "holiday-1", date: "2026-12-25", name: "Christmas", holidayCalendar: "default" }];
+    const query = { sort: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue(holidays) };
+    const find = vi.spyOn(Holiday, "find").mockReturnValue(query as never);
+    const update = vi.spyOn(Holiday, "findOneAndUpdate").mockResolvedValue(holidays[0] as never);
+    const audit = vi.spyOn(AuditLog, "create").mockResolvedValue([] as never);
+    try {
+      const { body } = await request(hr).get("/holidays").expect(200);
+      expect(body.data).toEqual(holidays);
+      expect(find).toHaveBeenCalledWith({ active: true });
+
+      await request(hr).post("/holidays").send({
+        date: "2026-12-26", name: "Boxing Day", holidayCalendar: "default",
+      }).expect(201);
+      expect(update).toHaveBeenCalledWith(
+        { date: "2026-12-26", active: false },
+        { $set: { date: "2026-12-26", name: "Boxing Day", holidayCalendar: "default", active: true } },
+        expect.objectContaining({ upsert: true, new: true, runValidators: true }),
+      );
+      expect(audit).toHaveBeenCalledWith(expect.objectContaining({ action: "holiday.create" }));
+
+      await request(superAdmin).get("/holidays").expect(200);
+      await request(superAdmin).post("/holidays").send({
+        date: "2026-12-27", name: "Holiday", holidayCalendar: "default",
+      }).expect(403);
+      await request(superAdmin).put("/holidays/0123456789abcdef01234567").send({
+        date: "2026-12-27", name: "Holiday", holidayCalendar: "default",
+      }).expect(403);
+      await request(superAdmin).delete("/holidays/0123456789abcdef01234567").expect(403);
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(audit).toHaveBeenCalledTimes(1);
+    } finally {
+      find.mockRestore();
+      update.mockRestore();
+      audit.mockRestore();
+    }
+  });
 
   it("limits birthday updates to authorized creators and the leader's agent roster", async () => {
     const url = "/employees/NEST-AGT-0010/date-of-birth";

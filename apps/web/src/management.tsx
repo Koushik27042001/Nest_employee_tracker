@@ -8,12 +8,13 @@ import { EmployeeProfile } from "./employee-profile";
 import { Requests, can } from "./requests";
 import type { RequestPage } from "./requests";
 
+import { HolidayCalendar } from "./holiday-calendar";
 import { Dashboard } from "./dashboard";
 import { ActivityReport } from "./activity";
 import { Payroll, MyPayslips } from "./payroll-ui";
 import { Website } from "./website";
 
-type Page = "Dashboard" | "Employees" | "Employee activity" | "Payroll" | "My payslips" | "Initial passwords" | "Employee accounts" | "Website Management" | "Workforce" | "Roles" | "My profile" | RequestPage;
+type Page = "Holiday calendar" | "Dashboard" | "Employees" | "Employee activity" | "Payroll" | "My payslips" | "Initial passwords" | "Employee accounts" | "Website Management" | "Workforce" | "Roles" | "My profile" | RequestPage;
 type PermissionGroup = { module: string; actions: string[] };
 type Role = {
   key: string; name: string; description: string; category: string; scope: string;
@@ -302,7 +303,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
     ...(canProvision ? ["Dashboard" as const] : []),
     ...(canViewWorkforce ? ["Workforce" as const] : []),
     ...(canProvision && !isSuperAdmin ? ["Employee accounts" as const] : []),
-    ...(isHRTools ? ["Employee activity" as const] : []),
+    ...(isHRTools ? ["Employee activity" as const, "Holiday calendar" as const] : []),
     ...(canUsePayroll ? ["Payroll" as const] : []),
     ...(!isSuperAdmin ? ["My payslips" as const] : []),
     ...(isSuperAdmin ? ["Initial passwords" as const] : []),
@@ -530,6 +531,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
         {notice && <p role="status">{notice}</p>}
         {!isSuperAdmin && page === "Workforce" && <div style={{ marginBottom: "1rem" }}>{attendance}</div>}
         {page === "Dashboard" && canProvision && <Dashboard />}
+        {page === "Holiday calendar" && isHRTools && <HolidayCalendar editable={!isSuperAdmin && employee.roleKey === "hr"} />}
         {page === "Employee activity" && isHRTools && <ActivityReport />}
         {page === "Payroll" && canUsePayroll && <Payroll employee={employee} />}
         {page === "My payslips" && <MyPayslips />}
