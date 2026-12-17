@@ -139,28 +139,35 @@ export function workforceRoutes(options: {
       if (employee) {
         const raw = randomBytes(32).toString("hex");
         const now = new Date();
-        await PasswordResetToken.updateMany(
-          { employee: employee._id, usedAt: null },
-          { $set: { usedAt: now } },
-        );
+        const digest = createHash("sha256").update(raw).digest("hex");
         await PasswordResetToken.create({
           employee: employee._id,
-          digest: createHash("sha256").update(raw).digest("hex"),
+          digest,
           expiresAt: new Date(now.getTime() + 60 * 60 * 1000),
         });
         const resetUrl = new URL("/", options.origin);
         resetUrl.hash = `reset=${raw}`;
+        let accepted = false;
         try {
           await (options.sendPasswordResetEmail ?? sendPasswordResetEmail)(employee.email, resetUrl.href);
+          accepted = true;
         } catch (cause) {
           logger.error({
             errorName: cause instanceof Error ? cause.name : "UnknownError",
             errorMessage: cause instanceof Error ? cause.message : "Unknown email delivery error",
+            requestId: response.getHeader("X-Request-Id"),
           }, "Password reset email delivery failed");
         }
+        // A provider outage must not revoke an earlier working link.
+        await PasswordResetToken.updateMany(
+          accepted
+            ? { employee: employee._id, usedAt: null, createdAt: { $lt: now }, digest: { $ne: digest } }
+            : { employee: employee._id, usedAt: null, digest },
+          { $set: { usedAt: new Date() } },
+        );
       }
     }
-    response.status(202).json({ data: { message: "If the account exists, password reset instructions have been sent." } });
+    response.status(202).json({ data: { message: "Check your registered work email and spam folder for a reset link. If it does not arrive within a few minutes, contact your administrator." } });
   });
   router.post("/auth/reset-password", resetTokenLimit, async (request, response) => {
     const input = z.object({

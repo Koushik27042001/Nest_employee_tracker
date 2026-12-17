@@ -166,14 +166,15 @@ const batchSchema = new Schema({
 export const PayrollBatch = model("PayrollBatch", batchSchema);
 
 const paymentSchema = new Schema({
-  record: { type: Schema.Types.ObjectId, ref: "PayrollRecord", required: true, index: true },
+  record: { type: Schema.Types.ObjectId, ref: "PayrollRecord", required: true },
   amountPaise: { type: Number, required: true, min: 0 },
   paymentDate: { type: String, required: true },
   mode: { type: String, required: true },
   reference: { type: String, required: true },
   recordedBy: { type: String, required: true },
 }, { timestamps: true });
-paymentSchema.index({ record: 1 }, { unique: true });
+// Older deployments already have a non-unique record_1 index. Keep it intact.
+paymentSchema.index({ record: 1 }, { unique: true, name: "unique_payment_per_record" });
 export const PaymentRecord = model("PaymentRecord", paymentSchema);
 
 const correctionSchema = new Schema({

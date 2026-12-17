@@ -45,7 +45,7 @@ const services: Record<string, string> = {
 function unavailable(path: string, status: number, method: string) {
   const [, group, action] = path.split(/[/?]/u);
   const name = services[`${group}/${action}`] ?? services[group] ?? "Requested";
-  const advice = method === "GET" ? "Try again in a moment." : "Check whether your change was saved before trying again.";
+  const advice = method === "GET" || path === "/auth/forgot-password" ? "Try again in a moment." : "Check whether your change was saved before trying again.";
   return new ApiError(`${name} service is temporarily unavailable. ${advice}`, status, "NOT_READY");
 }
 

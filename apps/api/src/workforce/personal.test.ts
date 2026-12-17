@@ -52,9 +52,9 @@ it("emails a hashed, expiring reset token without exposing account existence", a
     .send({ identifier: "AGT-100" })
     .expect(202);
 
-  expect(response.body.data.message).toBe("If the account exists, password reset instructions have been sent.");
+  expect(response.body.data.message).toContain("registered work email");
   expect(invalidateOld).toHaveBeenCalledWith(
-    { employee: employee._id, usedAt: null },
+    { employee: employee._id, usedAt: null, createdAt: { $lt: expect.any(Date) }, digest: { $ne: expect.any(String) } },
     { $set: { usedAt: expect.any(Date) } },
   );
   expect(createToken).toHaveBeenCalledOnce();
@@ -77,6 +77,21 @@ it("emails a hashed, expiring reset token without exposing account existence", a
     .expect(202);
   expect(unknownAccount.body).toEqual(response.body);
   expect(sendResetEmail).not.toHaveBeenCalled();
+});
+
+it("revokes only the undelivered reset token and keeps the public response neutral", async () => {
+  const employee = { _id: "employee-id", email: "employee@example.org" };
+  vi.spyOn(Employee, "findOne").mockReturnValue({ select: async () => employee } as never);
+  const create = vi.spyOn(PasswordResetToken, "create").mockResolvedValue({} as never);
+  const invalidate = vi.spyOn(PasswordResetToken, "updateMany").mockResolvedValue({} as never);
+  sendResetEmail.mockRejectedValueOnce(new Error("Provider rejected request"));
+  const response = await request(app).post("/api/v1/auth/forgot-password")
+    .send({ identifier: employee.email }).expect(202);
+  expect(response.body.data.message).not.toContain("have been sent");
+  expect(invalidate).toHaveBeenCalledOnce();
+  expect(invalidate.mock.calls[0][0]).toEqual({
+    employee: employee._id, usedAt: null, digest: create.mock.calls[0][0].digest,
+  });
 });
 
 it("reports password recovery unavailable before checking an account when email is unconfigured", async () => {

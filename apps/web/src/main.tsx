@@ -62,8 +62,8 @@ function SignIn({ onLogin, sessionError, retry }: { sessionError: string; retry:
     setError("");
     setNotice("");
     try {
-      await api<{ message: string }>("/auth/forgot-password", { identifier });
-      setNotice("If the account exists, password reset instructions have been sent.");
+      const result = await api<{ message: string }>("/auth/forgot-password", { identifier });
+      setNotice(result.message);
     } catch (cause) {
       setError(message(cause));
     } finally {
@@ -575,8 +575,14 @@ function AuthenticatedApp() {
 }
 
 function App() {
-  const token = new URLSearchParams(window.location.hash.slice(1)).get("reset");
-  return token ? <ResetPassword token={token} /> : <AuthenticatedApp />;
+  const [hash, setHash] = useState(window.location.hash);
+  useEffect(() => {
+    const readHash = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", readHash);
+    return () => window.removeEventListener("hashchange", readHash);
+  }, []);
+  const token = new URLSearchParams(hash.slice(1)).get("reset");
+  return token ? <ResetPassword key={token} token={token} /> : <AuthenticatedApp />;
 }
 
 const root = document.getElementById("root");

@@ -34,3 +34,17 @@ it("surfaces Resend delivery failures", async () => {
   await expect(sendPasswordResetEmail("employee@example.org", "https://portal.example.org/#reset=token"))
     .rejects.toThrow("Resend rejected the password reset email (HTTP 401).");
 });
+
+it("retries a temporary outage once with the same delivery key and link", async () => {
+  vi.stubEnv("RESEND_API_KEY", "test-api-key");
+  vi.stubEnv("EMAIL_FROM", "no-reply@example.org");
+  const send = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 200 }));
+  await sendPasswordResetEmail("employee@example.org", "https://portal.example.org/#reset=token");
+  expect(send).toHaveBeenCalledTimes(2);
+  const [first, second] = send.mock.calls.map(call => call[1]!);
+  expect(first.headers).toMatchObject({ "Idempotency-Key": expect.any(String) });
+  expect(second.headers).toEqual(first.headers);
+  expect(second.body).toEqual(first.body);
+});
