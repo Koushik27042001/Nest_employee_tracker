@@ -47,7 +47,7 @@ test("dashboard filters attendance, exports the full selection and opens records
   await dash.getByRole("button", { name: "Next" }).click();
   await expect(dash.getByText("Page 2 of 2")).toBeVisible();
   const download = page.waitForEvent("download");
-  await dash.getByText("Summary CSV").click();
+  await dash.getByRole("button", { name: "Summary CSV" }).click();
   expect((await readFile(await (await download).path(), "utf8")).split("\r\n")).toHaveLength(22);
   await dash.getByLabel("Group by").selectOption("Week");
   await dash.getByLabel("Department").selectOption("Finance");
@@ -64,4 +64,44 @@ test("dashboard filters attendance, exports the full selection and opens records
   await dash.getByText("Kanban board").click();
   await expect(board.getByRole("article")).toHaveCount(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+test("segments employee activity and refreshes live breaks without resetting filters", async ({ page }) => {
+  let paused = false;
+  const now = new Date();
+  await page.clock.install({ time: now });
+  await page.route("**/api/v1/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/auth/session")) return route.fulfill({ json: { data: {
+      role: "super-admin", name: "Test Admin", employeeId: "A1",
+    } } });
+    if (!path.endsWith("/management/dashboard")) return route.abort();
+    return route.fulfill({ json: { data: { rows: [], asOf: now, people: [
+      { id: "A", name: "Test Agent", department: "Management", category: "agent", active: true, current: true,
+        live: { status: paused ? "on-break" : "working", checkedInAt: now, since: now, breakCategory: paused ? "Tea Break" : undefined } },
+      { id: "M", name: "Test Lead", department: "Sales", category: "management", active: true, completedToday: true },
+    ] } } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Dashboard", exact: true }).click();
+  const table = page.getByRole("region", { name: "Employee activity" });
+  await table.getByRole("button", { name: /^Management/ }).click();
+  await expect(table.getByRole("cell", { name: "Checked out" })).toBeVisible();
+  await expect(table.getByText("Test Agent")).toHaveCount(0);
+  await table.getByRole("button", { name: /^Agent/ }).click();
+  await table.getByLabel("Live status").selectOption("Checked in");
+  await expect(table.getByRole("cell", { name: "Working", exact: true })).toBeVisible();
+  paused = true;
+  await page.clock.fastForward(31000);
+  await expect(table.getByText("Tea Break")).toBeVisible();
+  await expect(table.getByRole("cell", { name: "On break" })).toBeVisible();
+  await expect(table.getByLabel("Live status")).toHaveValue("Checked in");
+  await expect(table.getByRole("button", { name: /^Agent/ })).toHaveAttribute("aria-pressed", "true");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Summary CSV" }).click();
+  const csv = await readFile(await (await download).path(), "utf8");
+  expect(csv).toContain("Tea Break");
+  expect(csv).not.toContain("Test Lead");
+  await table.getByLabel("Live status").selectOption("Working");
+  await expect(table.getByText("No matching records.")).toBeVisible();
 });

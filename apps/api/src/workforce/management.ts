@@ -311,30 +311,48 @@ export function mountManagementRoutes(router: Router, secret?: string) {
     }
     const { from, to } = range.data;
     const staff = await Employee.find(await rosterEmployees(actor, access.scope))
-      .select("employeeId name department active +dateOfBirth").sort({ employeeId: 1 }).lean();
+      .select("employeeId name department active workforceRole +dateOfBirth").sort({ employeeId: 1 }).lean();
+    const categories = new Map<string, "agent" | "management">(templates.map(role => [role.key, role.category]));
+    const customKeys = [...new Set(staff.map(person => person.workforceRole || "calling-agent"))]
+      .filter(key => !categories.has(key));
+    if (customKeys.length) {
+      const roles = await WorkforceRole.find({ key: { $in: customKeys } }).select("key category").lean();
+      for (const role of roles) categories.set(role.key, role.category);
+    }
     const ids = new Map(staff.map(person => [String(person._id), person.employeeId]));
     const now = new Date();
     const today = businessDate(now, { start: "00:00", end: "23:59" });
+    const midnight = new Date(today + "T00:00:00+05:30");
     const records = await Attendance.find({
       employee: { $in: staff.map(person => person._id) },
-      $or: [{ businessDate: { $gte: from, $lte: to } }, { businessDate: today }, { checkedOutAt: null }],
+      $or: [{ businessDate: { $gte: from, $lte: to } }, { checkedOutAt: { $gte: midnight } }, { checkedOutAt: null }],
     }).select("employee businessDate checkedInAt checkedOutAt status breaks").sort({ checkedInAt: -1 }).lean();
-    const current = new Set<string>();
+    const current = new Map<string, { status: "working" | "on-break"; since: Date; checkedInAt: Date; breakCategory?: string }>();
     const completed = new Set<string>();
     const rows = [];
     for (const record of records) {
       const id = ids.get(String(record.employee));
       if (!id) continue;
-      if (!record.checkedOutAt) current.add(id);
-      else if (record.businessDate === today) completed.add(id);
+      if (!record.checkedOutAt) {
+        const pause = record.breaks?.find(item => !item.endedAt);
+        current.set(id, {
+          status: pause || record.status === "on-break" ? "on-break" : "working",
+          since: pause?.startedAt ?? record.checkedInAt,
+          checkedInAt: record.checkedInAt,
+          breakCategory: pause?.category,
+        });
+      } else if (record.checkedOutAt >= midnight && record.checkedOutAt <= now) completed.add(id);
       if (record.businessDate < from || record.businessDate > to) continue;
       const totals = attendanceTotals(record, now);
       rows.push({ id, date: record.businessDate, start: record.checkedInAt, end: record.checkedOutAt,
         status: record.status, net: totals.net, breaks: totals.breaks });
     }
     response.set("Cache-Control", "private, no-store").json({ data: {
-      asOf: now, rows, birthdays: upcomingBirthdays(staff, today), people: staff.map(({ employeeId: id, name, department, active }) =>
-        ({ id, name, department, active, current: current.has(id), completedToday: completed.has(id) })),
+      asOf: now, rows, birthdays: upcomingBirthdays(staff, today),
+      people: staff.map(({ employeeId: id, name, department, active, workforceRole }) => ({
+        id, name, department, active, category: categories.get(workforceRole || "calling-agent") ?? "unknown",
+        current: current.has(id), live: current.get(id), completedToday: completed.has(id),
+      })),
     } });
   });
   router.get("/management/workforce", requirePermission("employee.view"), async (request, response) => {

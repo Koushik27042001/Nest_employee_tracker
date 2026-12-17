@@ -2,7 +2,8 @@ import { useState } from "react";
 import { download, useReport } from "./activity";
 import "./dashboard.css";
 
-type Person = { id: string; name: string; department: string; active: boolean; current: boolean; completedToday: boolean };
+type LiveShift = { status: "working" | "on-break"; since: string; checkedInAt: string; breakCategory?: string };
+type Person = { category?: "agent" | "management" | "unknown"; live?: LiveShift; id: string; name: string; department: string; active: boolean; current: boolean; completedToday: boolean };
 type Entry = { id: string; date: string; start: string; end?: string; net: number; breaks: number; status: string };
 type Birthday = { employeeId: string; name: string; department: string; date: string; daysUntil: number };
 type Report = { birthdays?: Birthday[]; people: Person[]; rows: Entry[]; asOf: string };
@@ -11,6 +12,14 @@ const stamp = (date?: string) => date ? india.format(new Date(date)) : "";
 const hours = (ms: number) => (ms / 3600000).toFixed(1);
 const iso = (date: Date) => date.toISOString().slice(0, 10);
 const day = 86400000;
+const typeLabels = { agent: "Agent", management: "Management", unknown: "Unclassified" };
+const statuses = ["Working", "On break", "Checked out", "Not checked in", "Inactive"] as const;
+function liveStatus(p: Person) {
+  if (p.live?.status === "on-break") return "On break";
+  if (p.current) return "Working";
+  if (!p.active) return "Inactive";
+  return p.completedToday ? "Checked out" : "Not checked in";
+}
 const empty = () => ({ count: 0, completed: 0, net: 0 });
 type Stats = ReturnType<typeof empty>;
 function add(stats: Stats, row: Entry) {
@@ -62,7 +71,8 @@ function ReportTable({ headers, rows, page, change }: {
   return <>
     <div className="dash-scroll"><table><thead><tr>{headers.map(h => <th key={h}>{h}</th>)}</tr></thead>
       <tbody>{rows.slice(index * 20, index * 20 + 20).map((row, i) =>
-        <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}</tbody>
+        <tr key={i}>{row.map((cell, j) => <td key={j}>{headers[j] === "Live status"
+          ? <span className="dash-badge" data-status={cell}>{cell}</span> : cell}</td>)}</tr>)}</tbody>
     </table></div>
     {!rows.length && <p>No matching records.</p>}
     <div className="dash-tools"><span>Page {index + 1} of {pages}</span>
@@ -139,6 +149,8 @@ export function Dashboard() {
   const [rangeEnd, setTo] = useState(today);
   const [group, setGroup] = useState("Day");
   const [department, setDepartment] = useState("");
+  const [segment, setSegment] = useState<"all" | "agent" | "management">("all");
+  const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [view, setView] = useState<"summary" | "records" | "board">("summary");
@@ -148,7 +160,7 @@ export function Dashboard() {
   const from = board ? boardDate : rangeStart;
   const to = board ? boardDate : rangeEnd;
   const valid = from && to && from <= to && Date.parse(to) - Date.parse(from) <= 365 * day;
-  const { data, error, refresh } = useReport<Report>(valid ? `/management/dashboard?from=${from}&to=${to}` : "");
+  const { data, error, refresh } = useReport<Report>(valid ? `/management/dashboard?from=${from}&to=${to}` : "", 30000);
   const people = (data?.people ?? []).filter(p => (!department || p.department === department) &&
     (p.name + " " + p.id).toLowerCase().includes(search.trim().toLowerCase()));
   const staff = new Map(people.map(p => [p.id, { ...p, ...empty() }]));
@@ -170,18 +182,28 @@ export function Dashboard() {
   const cards = [
     ["Total employees", people.length], ["Active employees", people.filter(p => p.active).length],
     ["Currently checked in", people.filter(p => p.current).length],
+    ["Working now", people.filter(p => liveStatus(p) === "Working").length],
+    ["On break", people.filter(p => liveStatus(p) === "On break").length],
     ["Completed today", people.filter(p => p.completedToday).length],
     ["Average working hours", hours(total.net / (total.count || 1))],
   ];
-  const summary = ["Employee ID", "Name", "Department", "Check-ins", "Completed", "Incomplete", "Working hours"];
-  const activity = [...staff.values()].map(p =>
-    [p.id, p.name, p.department, String(p.count), String(p.completed), String(p.count - p.completed), hours(p.net)]);
+  const summary = ["Employee ID", "Name", "Department", "Employee type", "Live status", "Check-ins",
+    "Completed", "Incomplete", "Working hours", "Checked in (IST)", "Current break", "Break started (IST)"];
+  const selected = [...staff.values()].filter(p => segment === "all" || p.category === segment);
+  const activity = selected
+    .filter(p => !status || (status === "Checked in" ? p.current : liveStatus(p) === status))
+    .map(p => [
+      p.id, p.name, p.department, typeLabels[p.category ?? "unknown"], liveStatus(p),
+      String(p.count), String(p.completed), String(p.count - p.completed), hours(p.net), stamp(p.live?.checkedInAt),
+      p.live?.breakCategory ?? "", p.live?.status === "on-break" ? stamp(p.live.since) : "",
+    ]);
   const detail = ["Employee ID", "Name", "Department", "Business date", "Check-in (IST)", "Check-out (IST)", "Break minutes", "Working hours", "Status"];
   const entries = rows.map(r => {
     const p = staff.get(r.id)!;
     return [r.id, p.name, p.department, r.date, stamp(r.start), stamp(r.end), (r.breaks / 60000).toFixed(1),
       hours(r.net), r.end ? "Completed" : r.status === "on-break" ? "On break" : "Checked in"];
   });
+  const longShifts = data ? rows.filter(row => Date.parse(row.end || data.asOf) - Date.parse(row.start) > day) : [];
   const max = Math.max(1, ...[...departments.values()].map(d => d.count));
   const percentage = 100 * total.completed / (total.count || 1);
   function toggle() { setView(view === "summary" ? "records" : "summary"); setPage(0); }
@@ -221,6 +243,10 @@ export function Dashboard() {
         {name}<strong>{value}</strong></section>)}</div>
       <div className="dash-tools"><strong>Recorded working time {hours(total.net)} hours</strong>
         <span>Average per check-in, excluding breaks · Updated {stamp(data.asOf)} IST</span></div>
+      {longShifts.length > 0 && <details className="dash-review">
+        <summary>{longShifts.length} {longShifts.length === 1 ? "shift exceeds" : "shifts exceed"} 24 hours. Check the recorded times.</summary>
+        {longShifts.map(r => <p key={r.id + r.date}>{r.id} &middot; {staff.get(r.id)?.name} &middot; {stamp(r.start)} to {r.end ? stamp(r.end) : "still open"} IST</p>)}
+      </details>}
       {!rows.length ? <p>No attendance records match these filters.</p> : <div className="dash-charts">
         <Trend title="Attendance trend" series={series} />
         <section className="panel"><h2>Attendance status</h2>
@@ -241,7 +267,25 @@ export function Dashboard() {
           </div>)}</div>
         </section>
       </div>}
-      <section className="panel"><h2>Employee activity</h2>
+      <section className="panel" aria-labelledby="employee-activity-title">
+        <h2 id="employee-activity-title">Employee activity</h2>
+        <div className="dash-tools dash-activity-tools">
+          <div className="dash-segments" role="group" aria-label="Employee type">
+            {(["all", "agent", "management"] as const).map(key =>
+              <button type="button" key={key} aria-pressed={segment === key}
+                onClick={() => { setSegment(key); setPage(0); }}>
+                {key === "all" ? "All employees" : typeLabels[key]}
+                <span>{key === "all" ? people.length : people.filter(p => p.category === key).length}</span>
+              </button>)}
+          </div>
+          <label>Live status<select value={status} onChange={e => { setStatus(e.target.value); setPage(0); }}>
+            <option value="">All statuses</option>
+            <option value="Checked in">Checked in (including breaks)</option>
+            {statuses.map(value => <option key={value}>{value}</option>)}
+          </select></label>
+        </div>
+        <p className="muted">Showing {activity.length} of {people.length} employees. These filters also apply to Summary CSV.
+          Live status updates every 30 seconds. Totals use the selected dates.</p>
         <ReportTable headers={summary} rows={activity} page={page} change={setPage} />
       </section>
       <section className="panel"><h2>Recent attendance records</h2>

@@ -53,3 +53,16 @@
 .dash-birthdays li div { flex: 1 1 8rem; overflow-wrap: anywhere; }
 .dash-birthdays small { display: block; color: var(--muted); margin-top: .2rem; }
 .dash-birthdays b { color: #057566; font-size: .8rem; }
+
+.dash-activity-tools { justify-content: space-between; }
+.dash-segments { display: flex; flex-wrap: wrap; gap: .3rem; padding: .25rem; background: #eef2f7; border-radius: .75rem; }
+.dash-segments button { display: flex; align-items: center; gap: .5rem; padding: .6rem .8rem; border-radius: .55rem; border: 0; color: var(--navy); background: transparent; font-weight: 600; }
+.dash-segments button[aria-pressed="true"] { background: var(--navy); color: white; }
+.dash-segments span { font-variant-numeric: tabular-nums; opacity: .85; }
+.dash-activity-tools label { display: grid; gap: .35rem; min-width: 0; max-width: 100%; }
+.dash-badge { display: inline-block; padding: .28rem .65rem; border-radius: 1rem; background: #edf1f6; color: #46556a; font-weight: 600; }
+.dash-badge[data-status="Working"] { background: #def3ed; color: #056755; }
+.dash-badge[data-status="On break"], .dash-review { background: #fff0de; color: #864502; }
+.dash-badge[data-status="Checked out"] { background: #e8effd; color: #305cbb; }
+.dash-review { padding: .85rem; border-radius: .65rem; }
+.dash-review summary { cursor: pointer; font-weight: 600; }

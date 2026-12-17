@@ -93,6 +93,37 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     }
   });
 
+  it("separates role categories and live breaks from the selected reporting dates", async () => {
+    const now = new Date();
+    const agent = new Employee({ employeeId: "A", department: "Management", workforceRole: "calling-agent" });
+    const lead = new Employee({ employeeId: "L", workforceRole: "team-leader" });
+    const custom = new Employee({ employeeId: "C", workforceRole: "custom-agent" });
+    const query = (values: unknown[]) => ({
+      select: vi.fn().mockReturnThis(), sort: vi.fn().mockReturnThis(), lean: async () => values,
+    });
+    const people = vi.spyOn(Employee, "find").mockReturnValue(query([agent, lead, custom]) as never);
+    const roles = vi.spyOn(WorkforceRole, "find").mockReturnValue(query([{ key: "custom-agent", category: "agent" }]) as never);
+    const records = vi.spyOn(Attendance, "find").mockReturnValue(query([
+      { employee: agent._id, businessDate: "2025-12-20", checkedInAt: now, status: "on-break",
+        breaks: [{ startedAt: now, category: "Tea Break" }] },
+      { employee: lead._id, businessDate: "2025-12-20", checkedOutAt: now },
+      { employee: custom._id, businessDate: "2025-12-20", checkedInAt: now, status: "working", breaks: [] },
+    ]) as never);
+    try {
+      const { body } = await request(appFor("super-admin")).get("/management/dashboard?from=2025-01-01&to=2025-01-31").expect(200);
+      expect(body.data.rows).toEqual([]);
+      expect(body.data.people).toMatchObject([
+        { id: "A", category: "agent", current: true, live: { status: "on-break", breakCategory: "Tea Break", since: now.toISOString() } },
+        { id: "L", category: "management", current: false, completedToday: true },
+        { id: "C", category: "agent", current: true, live: { status: "working" } },
+      ]);
+    } finally {
+      people.mockRestore();
+      roles.mockRestore();
+      records.mockRestore();
+    }
+  });
+
   it("restricts the dashboard to account creators and validates the range", async () => {
     const path = "/management/dashboard?from=2026-01-01&to=2026-01-31";
     await request(appFor("employee")).get(path).expect(403);

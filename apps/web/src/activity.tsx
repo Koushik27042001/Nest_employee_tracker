@@ -23,18 +23,37 @@ export function download(filename: string, rows: string[][]) {
   window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-export function useReport<T>(path: string) {
+export function useReport<T>(path: string, pollMs = 0) {
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{ path: string; data?: T; error?: string }>();
   useEffect(() => {
+    if (!path) return;
     let current = true;
-    if (path) api<T>(path).then(data => {
-      if (current) setResult({ path, data });
-    }).catch(cause => {
-      if (current) setResult({ path, error: message(cause) });
-    });
-    return () => { current = false; };
-  }, [path, revision]);
+    let loading = false;
+    async function load() {
+      if (loading) return;
+      loading = true;
+      try {
+        const data = await api<T>(path);
+        if (current) setResult({ path, data });
+      } catch (cause) {
+        if (current) setResult({ path, error: message(cause) });
+      } finally {
+        loading = false;
+      }
+    }
+    void load();
+    function check() {
+      if (!document.hidden) void load();
+    }
+    const timer = pollMs ? window.setInterval(check, pollMs) : undefined;
+    if (pollMs) document.addEventListener("visibilitychange", check);
+    return () => {
+      current = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [path, revision, pollMs]);
   return { ...(result?.path === path ? result : {}), refresh: () => {
     setResult(undefined);
     setRevision(n => n + 1);
