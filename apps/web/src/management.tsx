@@ -405,7 +405,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
     appliedAttendanceSearch, revision, onLogout]);
 
   useEffect(() => {
-    if (page !== "Employees" && page !== "Employee accounts") {
+    if (page !== "Employees" && (page !== "Employee accounts" || isTL)) {
       setReportingManagers([]);
       return;
     }
@@ -418,7 +418,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       else setError(message(cause));
     });
     return () => { active = false; };
-  }, [page, revision, onLogout]);
+  }, [page, isTL, revision, onLogout]);
 
   async function submit<T>(
     path: string, body: object, method: string, success: string, form?: HTMLFormElement, afterSuccess?: (result: T) => void,
@@ -484,7 +484,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       email: data.get("email"),
       department: data.get("department"),
       team: data.get("team"),
-      reportingManager: data.get("reportingManager") || null,
+      reportingManager: isTL ? employee.employeeId : data.get("reportingManager") || null,
       roleKey: isTL ? "calling-agent" : accountRole,
       shift: { name: data.get("shiftName"), start: data.get("shiftStart"), end: data.get("shiftEnd") },
     };
@@ -696,14 +696,15 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
               <label>New employee ID<input name="employeeId" placeholder={isTL ? "NEST-AGT-0002" : "NEST-MGT-0002"} required maxLength={80} /></label>
               <label>Full name<input name="name" required maxLength={120} /></label>
               <label>Official email<input name="email" type="email" required maxLength={254} /></label>
-              <label>Department<input name="department" required maxLength={120} readOnly={isTL} defaultValue={isTL ? employee.department : undefined} /></label>
+              <label>Department<input name="department" required maxLength={120} placeholder="Enter department" /></label>
               <label>Team<input name="team" required maxLength={120} readOnly={isTL} defaultValue={isTL ? employee.team : undefined} /></label>
-              <label>Reporting manager<select name="reportingManager" defaultValue="">
+              <label>Reporting manager{isTL ? <input readOnly value={employee.name + " (" + employee.employeeId + ")"} /> :
+              <select name="reportingManager" defaultValue="">
                 <option value="">No manager assigned</option>
                 {reportingManagers.map((manager) => <option key={manager.employeeId} value={manager.employeeId}>
                   {manager.employeeId} · {manager.name} · {manager.department} / {manager.team}
                 </option>)}
-              </select></label>
+              </select>}</label>
               <label>Shift name<input name="shiftName" required maxLength={120} defaultValue="General shift" /></label>
               <label>Shift start (IST)<input name="shiftStart" type="time" required defaultValue="09:00" /></label>
               <label>Shift end (IST)<input name="shiftEnd" type="time" required defaultValue="18:00" /></label>

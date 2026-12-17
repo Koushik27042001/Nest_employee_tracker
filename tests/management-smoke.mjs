@@ -113,11 +113,11 @@ try {
       await page.getByText("Create agent account").waitFor();
       assert.equal(await page.getByLabel("Employee role").inputValue(), "Calling Agent");
       assert.equal(await page.getByLabel("Team", { exact:true }).isEditable(), false);
-      await fill({employeeId:"AGT009",name:"New Agent",email:"new@example.org"});
+      await fill({employeeId:"AGT009",name:"New Agent",email:"new@example.org",department:"Support"});
       const sent = page.waitForRequest(req => req.url().endsWith("/admin/employees"));
       await click("Create account and issue credentials");
       const body = (await sent).postDataJSON();
-      assert.deepEqual([body.roleKey,body.department,body.team], ["calling-agent","Sales","West"]);
+      assert.deepEqual([body.roleKey,body.department,body.team], ["calling-agent","Support","West"]);
       await page.getByText("New sign-in credentials").waitFor();
     }
     console.log(role, "attendance passed");

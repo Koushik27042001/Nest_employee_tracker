@@ -53,7 +53,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
   function appFor(role: string, workforceRole = "calling-agent") {
     const app = express();
     app.use(express.json(), (_request, response, next) => {
-      response.locals.employee = new Employee({ role, workforceRole, department: account.department, team: account.team });
+      response.locals.employee = new Employee({ employeeId: "TL001", role, workforceRole, department: account.department, team: account.team });
       next();
     });
     const router = express.Router();
@@ -88,7 +88,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
       const app = appFor(role === "super-admin" ? role : "employee", role);
       const { body } = await request(app).get("/management/dashboard?from=2026-01-01&to=2026-01-31").expect(200);
       expect(people).toHaveBeenCalledWith(role === "team-leader" ? expect.objectContaining({
-        team: account.team, department: account.department, workforceRole: { $in: ["calling-agent", null] },
+        team: account.team, $or: [{ department: account.department }, { reportingManager: "TL001" }], workforceRole: { $in: ["calling-agent", null] },
       }) : { archived: { $ne: true }, role: { $ne: "super-admin" } });
       expect(records).toHaveBeenCalledWith(expect.objectContaining({ employee: { $in: [person._id] } }));
       expect(body.data.rows).toEqual([expect.objectContaining({ id: "EMP1", net: 27000000, breaks: 1800000 })]);
@@ -213,10 +213,26 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
       await request(tl).post("/admin/employees").send(agent).expect(201);
       await request(tl).post("/admin/employees").send(account).expect(403);
       await request(tl).post("/admin/employees").send({ ...agent, team: "Other" }).expect(403);
-      await request(tl).post("/admin/employees").send({ ...agent, department: "Other" }).expect(403);
+      await request(tl).post("/admin/employees").send({ ...agent, reportingManager: "OTHER" }).expect(400);
       await request(tl).put("/admin/employees/TEST/role").send({ roleKey: "hr" }).expect(403);
       expect(create).toHaveBeenCalledTimes(1);
       expect(create.mock.calls[0][0]).toMatchObject({ workforceRole: "calling-agent", team: account.team });
+    } finally {
+      create.mockRestore();
+    }
+  });
+
+  it.each(["/admin/employees", "/employees"])("saves an agent in another department under the signed-in TL via %s", async path => {
+    const tl = appFor("employee", "team-leader");
+    const agent = { employeeId: "NEST-AGT-0091", name: "Test Agent", email: "agent@example.org",
+      department: "Sales", team: account.team };
+    const create = vi.spyOn(Employee, "create").mockResolvedValueOnce(new Employee(agent) as never);
+    try {
+      const input = path === "/employees" ? agent : { ...agent, roleKey: "calling-agent", shift: account.shift };
+      await request(tl).post(path).send({ ...input, team: "Other" }).expect(403);
+      await request(tl).post(path).send(input).expect(201);
+      expect(create).toHaveBeenCalledOnce();
+      expect(create.mock.calls[0][0]).toMatchObject({ ...agent, reportingManager: "TL001", workforceRole: "calling-agent" });
     } finally {
       create.mockRestore();
     }
@@ -230,7 +246,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
       await request(tl).get("/management/attendance?search=Jane").expect(200);
       expect(keys).toHaveBeenCalledWith("key", { category: "agent" });
       expect(rows.mock.calls[0][0]?.[0]).toEqual({ $match: { $and: [
-        { archived: { $ne: true }, role: "employee", department: "Operations", team: "Support",
+        { archived: { $ne: true }, role: "employee", team: "Support", $or: [{ department: "Operations" }, { reportingManager: "TL001" }],
           workforceRole: { $in: ["calling-agent", "custom-agent", null] } },
         { $or: ["employeeId", "name", "email", "department", "team", "designation"]
           .map(field => ({ [field]: { $regex: "Jane", $options: "i" } })) },
@@ -253,7 +269,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     try {
       await request(tl).get("/employees?search=Jane&department=Operations&status=active").expect(200);
       expect(find.mock.calls[0][0]).toEqual({ $and: [
-        { archived: { $ne: true }, role: "employee", department: "Operations", team: "Support",
+        { archived: { $ne: true }, role: "employee", team: "Support", $or: [{ department: "Operations" }, { reportingManager: "TL001" }],
           workforceRole: { $in: ["calling-agent", null] } },
         { department: "Operations" },
         { active: true },
@@ -312,7 +328,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     try {
       const { body } = await request(tl).get("/employees/nest-agt-0010/details").expect(200);
       expect(findOne.mock.calls[0][0]).toEqual({
-        ...scopedEmployees(new Employee({ department: account.department, team: account.team }), "team"),
+        archived: { $ne: true }, team: account.team, $or: [{ department: account.department }, { reportingManager: "TL001" }],
         role: "employee", workforceRole: { $in: ["calling-agent", null] },
         employeeId: "NEST-AGT-0010",
       });
@@ -408,7 +424,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     try {
       await request(appFor("employee", "team-leader")).get("/live/attendance").expect(200);
       expect(agents.mock.calls[0][0]).toEqual({
-        archived: { $ne: true }, role: "employee", department: "Operations", team: "Support",
+        archived: { $ne: true }, role: "employee", team: "Support", $or: [{ department: "Operations" }, { reportingManager: "TL001" }],
         workforceRole: { $in: ["calling-agent", null] },
       });
       expect(live.mock.calls[0][0]).toEqual({ checkedOutAt: null, employee: { $in: [id] } });

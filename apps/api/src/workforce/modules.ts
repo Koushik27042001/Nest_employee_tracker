@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Cloudinary } from "../cloudinary.ts";
 import { attachmentBody, readSubmission, saveSubmission, sendAttachment, uploadAttachment } from "./attachments.ts";
 import {
-  activeManagementRoleKeys, assignableRole, employeeTextSearch, mayDelegateRole, provisionEmployee, rosterEmployees,
+  accountManager, activeManagementRoleKeys, assignableRole, employeeTextSearch, mayDelegateRole, provisionEmployee, rosterEmployees,
   resolveReportingManager, scopedEmployees, workforceAccess,
 } from "./management.ts";
 import { Activity } from "./hr.ts";
@@ -210,14 +210,14 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
     if (!role) return response.status(400).json({ error: { code: "INVALID_ROLE", message: "Choose an active employee role." } });
     const actor = response.locals.employee;
     const access = await workforceAccess(actor);
-    const inScope = access.scope === "organization" ||
+    const inScope = access.roleKey === "team-leader" ? account.team === actor.team : access.scope === "organization" ||
       (account.department === actor.department && (access.scope === "department" ||
         (access.scope === "team" && account.team === actor.team)));
     if (actor.role !== "super-admin" && (!inScope ||
       (workforceRole !== "calling-agent" && (!access.permissions.includes("employee.assign") || !mayDelegateRole(access, role))))) {
       return response.status(403).json({ error: { code: "FORBIDDEN", message: "The employee or role is outside your access." } });
     }
-    const reportingManager = await resolveReportingManager(actor, access.scope, account.reportingManager);
+    const reportingManager = await accountManager(actor, access, account.reportingManager);
     if (!reportingManager.valid) return response.status(400).json({
       error: { code: "INVALID_REPORTING_MANAGER", message: "Choose an active management employee within your access scope." },
     });
@@ -227,7 +227,7 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
         shift: { name: "General shift", start: "09:00", end: "18:00" },
       }, workforceRole, actor.role === "super-admin" ? initialSecret : undefined);
       audit(request, "employee.create", "employee", credentials.employeeId);
-      response.status(201).json({ data: { ...account, ...credentials, workforceRole, roleName: role.name, active: true, activationRequired: false } });
+      response.status(201).json({ data: { ...account, reportingManager: reportingManager.employeeId, ...credentials, workforceRole, roleName: role.name, active: true, activationRequired: false } });
     } catch (error) {
       if (typeof error === "object" && error !== null && "code" in error && error.code === 11000) {
         return response.status(409).json({ error: { code: "EMPLOYEE_EXISTS", message: "Employee ID or email already exists." } });

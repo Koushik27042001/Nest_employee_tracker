@@ -168,7 +168,8 @@ export async function rosterEmployees(actor: InstanceType<typeof Employee>, scop
   if (actor.workforceRole !== "team-leader" || actor.role === "super-admin") return scopedEmployees(actor, scope);
   const agents = await WorkforceRole.distinct("key", { category: "agent" });
   return {
-    ...scopedEmployees(actor, "team"), role: "employee" as const,
+    archived: { $ne: true }, role: "employee" as const, team: actor.team,
+    $or: [{ department: actor.department }, { reportingManager: actor.employeeId }],
     workforceRole: { $in: ["calling-agent", ...agents, null] },
   };
 }
@@ -206,6 +207,14 @@ export async function activeManagementRoleKeys() {
   const builtIn = templates.filter((role) => role.category === "management").map((role) => role.key);
   const custom = await WorkforceRole.distinct("key", { category: "management", status: "active" });
   return [...new Set([...builtIn, ...custom])];
+}
+
+export function accountManager(actor: InstanceType<typeof Employee>, access: WorkforceAccess, requested?: string | null) {
+  if (access.roleKey === "team-leader") {
+    if (requested && requested.toUpperCase() !== actor.employeeId) return { valid: false as const };
+    return { valid: true as const, employeeId: actor.employeeId };
+  }
+  return resolveReportingManager(actor, access.scope, requested);
 }
 
 export async function resolveReportingManager(
@@ -448,13 +457,13 @@ export function mountManagementRoutes(router: Router, secret?: string) {
     const access: WorkforceAccess = response.locals.workforceAccess;
     const actor: InstanceType<typeof Employee> = response.locals.employee;
     const allowed = access.roleKey === "team-leader"
-      ? roleKey === "calling-agent" && account.department === actor.department && account.team === actor.team
+      ? roleKey === "calling-agent" && account.team === actor.team
       : actor.role === "super-admin" || (access.scope === "organization" &&
         access.permissions.includes("employee.assign") && mayDelegateRole(access, role));
     if (!allowed) {
       return response.status(403).json({ error: { code: "FORBIDDEN", message: "You cannot issue credentials for this role." } });
     }
-    const reportingManager = await resolveReportingManager(actor, access.scope, account.reportingManager);
+    const reportingManager = await accountManager(actor, access, account.reportingManager);
     if (!reportingManager.valid) return response.status(400).json({
       error: { code: "INVALID_REPORTING_MANAGER", message: "Choose an active management employee within your access scope." },
     });
