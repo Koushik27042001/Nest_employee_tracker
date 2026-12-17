@@ -2,6 +2,7 @@ import type { RequestHandler, Router } from "express";
 import { createHmac, randomBytes } from "node:crypto";
 import bcrypt from "bcrypt";
 import { model, Schema } from "mongoose";
+import { attendanceTotals, businessDate } from "./time.ts";
 import { z } from "zod";
 import { Attendance, AuditLog, Employee } from "./models.ts";
 
@@ -258,6 +259,45 @@ export function mountManagementRoutes(router: Router, secret?: string) {
     if (!await Employee.exists({ ...pending, _id: employee._id, initialPasswordNonce: nonce }))
       return response.json(unavailable);
     response.json({ data: { available: true, employeeId, email: employee.email, password } });
+  });
+  router.get("/management/dashboard", requirePermission("employee.create"), async (request, response) => {
+    const actor: InstanceType<typeof Employee> = response.locals.employee;
+    const access: WorkforceAccess = response.locals.workforceAccess;
+    if (actor.role !== "super-admin" && access.roleKey !== "team-leader" &&
+        (access.scope !== "organization" || !access.permissions.includes("employee.assign"))) {
+      return response.status(403).json({ error: { code: "FORBIDDEN", message: "Employee account creation access required." } });
+    }
+    const range = z.object({ from: z.iso.date(), to: z.iso.date() }).safeParse(request.query);
+    if (!range.success || range.data.from > range.data.to || Date.parse(range.data.to) - Date.parse(range.data.from) > 365 * 86400000) {
+      return response.status(400).json({ error: { code: "INVALID_RANGE", message: "Select a date range of up to 366 days." } });
+    }
+    const { from, to } = range.data;
+    const staff = await Employee.find(await rosterEmployees(actor, access.scope))
+      .select("employeeId name department active").sort({ employeeId: 1 }).lean();
+    const ids = new Map(staff.map(person => [String(person._id), person.employeeId]));
+    const now = new Date();
+    const today = businessDate(now, { start: "00:00", end: "23:59" });
+    const records = await Attendance.find({
+      employee: { $in: staff.map(person => person._id) },
+      $or: [{ businessDate: { $gte: from, $lte: to } }, { businessDate: today }, { checkedOutAt: null }],
+    }).select("employee businessDate checkedInAt checkedOutAt status breaks").sort({ checkedInAt: -1 }).lean();
+    const current = new Set<string>();
+    const completed = new Set<string>();
+    const rows = [];
+    for (const record of records) {
+      const id = ids.get(String(record.employee));
+      if (!id) continue;
+      if (!record.checkedOutAt) current.add(id);
+      else if (record.businessDate === today) completed.add(id);
+      if (record.businessDate < from || record.businessDate > to) continue;
+      const totals = attendanceTotals(record, now);
+      rows.push({ id, date: record.businessDate, start: record.checkedInAt, end: record.checkedOutAt,
+        status: record.status, net: totals.net, breaks: totals.breaks });
+    }
+    response.set("Cache-Control", "private, no-store").json({ data: {
+      asOf: now, rows, people: staff.map(({ employeeId: id, name, department, active }) =>
+        ({ id, name, department, active, current: current.has(id), completedToday: completed.has(id) })),
+    } });
   });
   router.get("/management/workforce", requirePermission("employee.view"), async (request, response) => {
     const actor: InstanceType<typeof Employee> = response.locals.employee;

@@ -31,18 +31,22 @@ export function apiUrl(path: string) {
   return `${import.meta.env.VITE_API_ORIGIN ?? ""}/api/v1${path}`;
 }
 
-async function read(path: string, options: RequestInit) {
-  const retries = path === "/auth/session" ? 2 : 1;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const response = await fetch(apiUrl(path), { ...options, signal: AbortSignal.timeout(15000) });
-      if (attempt === retries || ![502, 503, 504].includes(response.status)) return response;
-      await response.body?.cancel();
-    } catch (cause) {
-      if (attempt === retries) throw cause;
-    }
-    await new Promise(resolve => setTimeout(resolve, 500 * 3 ** attempt));
-  }
+const services: Record<string, string> = {
+  "auth/session": "Session verification", "auth/login": "Sign-in", "auth/csrf-token": "Account security",
+  "auth/forgot-password": "Password reset", "auth/reset-password": "Password reset",
+  auth: "Account access", attendance: "Attendance", breaks: "Break tracking",
+  leaves: "Leave requests", tickets: "Support tickets", profile: "Employee profile",
+  employees: "Employee directory", management: "Workforce", "management/dashboard": "Attendance dashboard", "management/attendance": "Attendance",
+  "admin/initial-password": "Initial passwords", "admin/employees": "Employee accounts",
+  admin: "Role management", hr: "Employee activity", payroll: "Payroll", payslips: "Payslips",
+  website: "Website management", "website/my-reviews": "My reviews",
+};
+
+function unavailable(path: string, status: number, method: string) {
+  const [, group, action] = path.split(/[/?]/u);
+  const name = services[`${group}/${action}`] ?? services[group] ?? "Requested";
+  const advice = method === "GET" ? "Try again in a moment." : "Check whether your change was saved before trying again.";
+  return new ApiError(`${name} service is temporarily unavailable. ${advice}`, status, "NOT_READY");
 }
 
 export async function api<T>(path: string, body?: object, token?: string, method = body === undefined ? "GET" : "POST"): Promise<T> {
@@ -53,19 +57,30 @@ export async function api<T>(path: string, body?: object, token?: string, method
   if (body !== undefined && !multipart) headers.set("Content-Type", binary ? body.type : "application/json");
   const options: RequestInit = {
     credentials: "include",
+    signal: AbortSignal.timeout(method === "GET" ? 15000 : 60000),
     method,
     headers,
     body: body === undefined || binary || multipart ? body : JSON.stringify(body),
   };
-  const response = method === "GET" ? await read(path, options) : await fetch(apiUrl(path), options);
+  let response;
+  try {
+    response = await fetch(apiUrl(path), options);
+  } catch {
+    throw unavailable(path, 0, method);
+  }
   if (response.status === 204) return undefined as T;
   let result;
   try {
     result = await response.json();
   } catch {
-    throw new ApiError("The workforce service returned an unexpected response.", response.status);
+    throw unavailable(path, response.status, method);
   }
-  if (!response.ok) throw new ApiError(result.error?.message ?? "The request failed.", response.status, result.error?.code);
+  const code = result?.error?.code;
+  if (response.status >= 500 && (!code || code === "NOT_READY" || code === "INTERNAL_ERROR")) {
+    throw unavailable(path, response.status, method);
+  }
+  if (!response.ok) throw new ApiError(result?.error?.message ?? "The request failed.", response.status, code);
+  if (!result || typeof result !== "object" || !("data" in result)) throw unavailable(path, response.status, method);
   return result.data as T;
 }
 

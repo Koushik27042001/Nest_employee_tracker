@@ -66,14 +66,19 @@ export function mountHRRoutes(router: Router) {
       const [year, number] = month.split("-").map(Number);
       const end = new Date(Date.UTC(year, number, 1) - 330 * 60000);
       const rows = await Activity.find({ at: { $gte: start, $lt: end } }).sort({ at: -1 }).lean();
-      return response.json({ data: rows });
+      // A reused employee ID must not bring back a deleted account's events.
+      if (!rows.length) return response.json({ data: [] });
+      const ids = [...new Set(rows.map(row => String(row.employee)))];
+      const existing = await Employee.distinct("_id", { _id: { $in: ids } });
+      const visible = new Set(existing.map(String));
+      return response.json({ data: rows.filter(row => visible.has(String(row.employee))) });
     }
     const rows = await Attendance.find({ businessDate: { $gte: month + "-01", $lte: month + "-31" } })
       .sort({ businessDate: -1, checkedInAt: -1 })
       .populate<{ employee: Pick<InstanceType<typeof Employee>, "employeeId" | "name" | "team" | "department"> | null }>(
         "employee", "employeeId name team department -_id").lean();
     const now = new Date();
-    response.json({ data: rows.map(row => ({
+    response.json({ data: rows.filter(row => row.employee !== null).map(row => ({
       ...row.employee, businessDate: row.businessDate, checkedInAt: row.checkedInAt, checkedOutAt: row.checkedOutAt,
       status: row.status, totals: attendanceTotals(row, now), reason: row.earlyExitReason,
     })) });

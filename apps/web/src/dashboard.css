@@ -1,0 +1,45 @@
+.dash, .dash-filter, .dash-cards, .dash-charts { display: grid; gap: 1rem; min-width: 0; grid-template-columns: minmax(0,1fr); }
+.dash .panel { margin: 0; min-width: 0; padding: 1.15rem; }
+.dash h2 { font-size: 1.05rem; margin: 0 0 1rem; }
+.dash-filter, .dash-cards { grid-template-columns: repeat(auto-fit,minmax(min(100%,154px),1fr)); }
+.dash-filter label { display: grid; gap: .45rem; font-size: .85rem; min-width: 0; align-content: end; }
+.dash-filter input { min-height: 2.75rem; min-width: 0; width: 100%; }
+.dash-tools, .dash-key, .dash-pie-wrap { display: flex; align-items: center; flex-wrap: wrap; gap: .7rem; font-size: .875rem; }
+.dash-tools > span { color: var(--muted); margin-right: auto; }
+.dash-cards .panel { color: var(--muted); font-size: .86rem; border-top: 3px solid #3565c0; }
+.dash-cards .panel:nth-child(even) { border-top-color: #098578; }
+.dash-cards .panel:last-child { border-top-color: var(--orange); }
+.dash-cards strong { display: block; margin-top: .45rem; color: var(--navy); font-size: 1.8rem; }
+.dash-charts { grid-template-columns: repeat(auto-fit,minmax(min(100%,385px),1fr)); }
+.dash-charts svg { display: block; width: 100%; margin-top: .5rem; fill: var(--muted); font-size: 13px; }
+.dash-key span::before, .dash-pie-wrap p[class]::before { content: ""; display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; margin-right: .35rem; background: #3565c0; }
+.dash-key span + span::before, .dash-key.dept span::before, .dash-pie-wrap .dash-complete::before, .dash-bar i { background: #098578; }
+.dash-key.dept span + span::before, .dash-pie-wrap .dash-open::before, .dash-bar i + i { background: #ef953f; }
+.dash-pie-wrap { justify-content: center; gap: 2rem; margin: 1rem 0; }
+.dash-pie, .dash-pie strong { display: grid; place-items: center; border-radius: 50%; width: min(165px,100%); aspect-ratio: 1; }
+.dash-pie strong { background: white; width: 68%; font-size: 1.55rem; }
+.dash-bars { max-height: 220px; overflow: auto; font-size: .82rem; }
+.dash-bars > div { margin-top: 1rem; }
+.dash-bar { display: flex; height: .6rem; margin-top: .4rem; border-radius: .4rem; overflow: hidden; background: #edf1f6; }
+.dash-scroll { overflow-x: auto; margin-bottom: 1rem; }
+.dash table { width: 100%; font-size: .875rem; white-space: nowrap; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.dash td, .dash th { text-align: left; padding: .8rem; border-bottom: 1px solid var(--border); }
+.dash th { background: #f3f6fa; }
+.dash-recent { display: flex; justify-content: space-between; gap: .5rem; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: .75rem; font-size: .9rem; }
+
+.attendance-board { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr)); gap:.8rem; margin-top:1rem; }
+.attendance-lane { --lane:#596c84; min-width:0; border-radius:1rem; background:#e9eef4; padding:.65rem; }
+.attendance-lane:nth-child(2) { --lane:#305cbb; background:#e8effd; }
+.attendance-lane:nth-child(3) { --lane:#a1530b; background:#fff0de; }
+.attendance-lane:nth-child(4) { --lane:#057566; background:#def3ed; }
+.attendance-lane h3 { display:flex; align-items:center; gap:.5rem; color:var(--lane); font-size:.95rem; margin:.25rem .2rem .85rem; }
+.attendance-lane h3::before { content:""; background:currentColor; width:.6rem; height:.6rem; border-radius:50%; }
+.attendance-lane h3 span { margin-left:auto; padding:.1rem .55rem; background:white; border-radius:1rem; }
+.attendance-stack { display:grid; gap:.65rem; max-height:65vh; overflow:auto; }
+.attendance-stack > p { text-align:center; font-size:.85rem; }
+.attendance-stack article { background:white; border:1px solid #14253612; border-radius:.75rem; padding:.9rem; overflow-wrap:anywhere; min-width:0; }
+.attendance-stack small { display:block; margin-top:.25rem; color:var(--muted); }
+.attendance-time { margin-top:.85rem; font-size:.9rem; color:var(--lane); font-weight:650; }
+.attendance-stack details { margin-top:.7rem; padding-top:.5rem; border-top:1px solid var(--border); font-size:.8rem; }
+.attendance-stack summary { cursor:pointer; font-weight:600; }
+.attendance-stack details p { margin:.5rem 0 0; }

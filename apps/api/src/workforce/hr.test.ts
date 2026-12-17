@@ -2,7 +2,7 @@ import express from "express";
 import request from "supertest";
 import { afterEach, expect, it, vi } from "vitest";
 import { Activity, mountHRRoutes, Payslip, recordActivity } from "./hr.ts";
-import { Employee } from "./models.ts";
+import { Attendance, Employee } from "./models.ts";
 import { mountPayrollRoutes, PayrollRecord } from "./payroll.ts";
 
 const person = new Employee({ role: "employee", employeeId: "AGT1", name: "Sample Agent", department: "Sales", team: "West" });
@@ -49,6 +49,26 @@ it("stores activity without credentials and filters events at IST month boundari
   expect(find.mock.calls[0][0]).toEqual({ at: {
     $gte: new Date("2026-11-30T18:30:00Z"), $lt: new Date("2026-12-31T18:30:00Z"),
   } });
+});
+
+it("hides deleted accounts even when the employee ID is reused", async () => {
+  const previous = new Employee({ employeeId: person.employeeId });
+  const old = { employee: previous._id, employeeId: person.employeeId, action: "Sign out" };
+  const current = { employee: person._id, employeeId: person.employeeId, action: "Sign in" };
+  vi.spyOn(Activity, "find").mockReturnValue({
+    sort: vi.fn().mockReturnThis(), lean: async () => [old, current],
+  } as never);
+  const accounts = vi.spyOn(Employee, "distinct").mockResolvedValue([person._id] as never);
+  const { body } = await request(appFor("hr")).get("/hr/activity?kind=sessions&month=2026-12").expect(200);
+  expect(accounts).toHaveBeenCalledWith("_id", { _id: { $in: [String(previous._id), String(person._id)] } });
+  expect(body.data).toEqual([{ ...current, employee: String(person._id) }]);
+});
+
+it("omits attendance rows with no remaining employee", async () => {
+  vi.spyOn(Attendance, "find").mockReturnValue({
+    sort: vi.fn().mockReturnThis(), populate: vi.fn().mockReturnThis(), lean: async () => [{ employee: null }],
+  } as never);
+  await request(appFor("hr")).get("/hr/activity?kind=attendance&month=2026-12").expect(200, { data: [] });
 });
 
 it("returns only the authenticated employee's published payslips", async () => {

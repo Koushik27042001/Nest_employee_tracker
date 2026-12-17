@@ -1,0 +1,65 @@
+import { expect, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+
+test("dashboard filters attendance, exports the full selection and opens records", async ({ page }) => {
+  const now = new Date();
+  const date = new Date(now.getTime() + 330 * 60000).toISOString().slice(0, 10);
+  await page.route("**/api/v1/**", route => {
+    const url = new URL(route.request().url());
+    const businessDate = url.searchParams.get("to") ?? date;
+    if (url.pathname.endsWith("/auth/session")) return route.fulfill({ json: { data: {
+      role: "super-admin", name: "Test Admin", employeeId: "A1",
+    } } });
+    if (url.pathname.endsWith("/management/dashboard")) return route.fulfill({ json: { data: {
+      asOf: now, people: Array.from({ length: 21 }, (_, i) => ({
+        id: "EMP" + i, name: "Person " + i, active: i !== 20, department: i ? "Sales" : "Finance",
+        current: i === 1, completedToday: i === 0,
+      })),
+      rows: [
+        { id: "EMP1", date: businessDate, start: now, status: url.searchParams.get("from") === "2025-01-01" ? "on-break" : "working", net: 3600000, breaks: 0 },
+        { id: "EMP0", date: businessDate, start: now, end: now, status: "checked-out", net: 7200000, breaks: 0 },
+      ],
+    } } });
+    return route.abort();
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Dashboard", exact: true }).click();
+  const dash = page.locator(".dash");
+  await expect(dash.getByText("50%")).toBeVisible();
+  await expect(dash.getByText("Recorded working time 3.0 hours")).toBeVisible();
+  await expect(dash.getByText(/visit|review/i)).toHaveCount(0);
+  await dash.getByText("Kanban board").click();
+  const board = dash.getByRole("region", { name: "Attendance Kanban" });
+  await expect(board.getByRole("region", { name: "Working" })).toContainText("EMP1 ");
+  await expect(board.getByRole("region", { name: "Completed" })).toContainText("EMP0");
+  await expect(board.getByRole("region", { name: "No check-in" }).getByRole("article")).toHaveCount(19);
+  await board.getByRole("region", { name: "Working" }).getByText("Shift details").click();
+  await expect(board.getByText("Breaks", { exact: false }).first()).toBeVisible();
+  await dash.getByLabel("Business date").fill("2025-01-01");
+  await expect(board.getByRole("region", { name: "On break" })).toContainText("EMP1 ");
+  await dash.getByLabel("Department").selectOption("Finance");
+  await expect(board.getByRole("article")).toHaveCount(1);
+  await dash.getByLabel("Department").selectOption("");
+  await dash.getByText("Back to dashboard").click();
+  await expect(dash.getByText("50%")).toBeVisible();
+  await dash.getByRole("button", { name: "Next" }).click();
+  await expect(dash.getByText("Page 2 of 2")).toBeVisible();
+  const download = page.waitForEvent("download");
+  await dash.getByText("Summary CSV").click();
+  expect((await readFile(await (await download).path(), "utf8")).split("\r\n")).toHaveLength(22);
+  await dash.getByLabel("Group by").selectOption("Week");
+  await dash.getByLabel("Department").selectOption("Finance");
+  await expect(dash.getByText("100%")).toBeVisible();
+  await dash.getByPlaceholder("Name or employee ID").fill("EMP1");
+  await expect(dash.getByText("No matching records.")).toBeVisible();
+  await dash.getByPlaceholder("Name or employee ID").clear();
+  await dash.getByText("View all attendance records").click();
+  await expect(dash.getByRole("cell", { name: "EMP0" })).toBeVisible();
+  await expect(dash.getByRole("cell", { name: "EMP1" })).toHaveCount(0);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await dash.getByText("Back to dashboard").click();
+  await expect(dash.getByText("100%")).toBeVisible();
+  await dash.getByText("Kanban board").click();
+  await expect(board.getByRole("article")).toHaveCount(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});

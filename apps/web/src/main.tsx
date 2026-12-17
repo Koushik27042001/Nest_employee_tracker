@@ -43,7 +43,7 @@ function Brand() {
 function Status({ record }: { record: Attendance | null }) {
   return <span className={`status ${record?.status ?? "idle"}`}><span />{record ? statuses[record.status] : "Not checked in"}</span>;
 }
-function SignIn({ onLogin }: { onLogin: (employee: Employee) => void }) {
+function SignIn({ onLogin, sessionError, retry }: { sessionError: string; retry: () => void; onLogin: (employee: Employee) => void }) {
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState<"sign-in" | "password-reset" | null>(null);
@@ -109,6 +109,10 @@ function SignIn({ onLogin }: { onLogin: (employee: Employee) => void }) {
           <h1 id="login-title">Welcome back</h1>
           <p>Sign in to your CRM &amp; HRMS portal.</p>
         </header>
+        {sessionError && !error && !notice && !pending && <div role="alert">
+          <p className="error">{sessionError}</p>
+          <button type="button" className="secondary" onClick={retry}>Retry session</button>
+        </div>}
         <form onSubmit={signIn} aria-busy={pending !== null}>
           <label htmlFor="login-identifier">Employee ID or official email</label>
           <div className="login-input">
@@ -273,6 +277,7 @@ function Confirmation({ title, children, onCancel }: { title: string; children: 
 
 function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfileUpdate }: WorkspaceProps) {
   const [page, setPage] = useState<(typeof pages)[number]>("Overview");
+  const [attendanceError, setAttendanceError] = useState("");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [localTime, setLocalTime] = useState(Date.now);
   const [offset, setOffset] = useState(0);
@@ -308,11 +313,11 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
       setSnapshot(result);
       setLocalTime(receivedAt);
       setOffset(Number.isFinite(serverTime) ? serverTime - receivedAt : 0);
-      setError("");
+      setAttendanceError("");
     } catch (cause) {
       if (version !== requestVersion.current) return;
       if (cause instanceof ApiError && cause.status === 401) onLogout();
-      else setError(message(cause));
+      else setAttendanceError(message(cause));
     }
   }, [onLogout]);
 
@@ -376,13 +381,13 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
       <div className="section-heading"><h2>{attendanceOnly ? "My attendance today" : "Today's attendance"}</h2>{snapshot && <Status record={record} />}</div>
       <p className="card-label">Net working time</p>
       <strong className="timer">{snapshot ? clock(summary.net) : "—"}</strong>
-      <p className="muted">{!snapshot ? (error ? "Attendance could not be loaded." : "Loading attendance…") : record
+      <p className="muted">{!snapshot ? (attendanceError ? "Attendance could not be loaded." : "Loading attendance…") : record
         ? `Checked in at ${formatTimestamp(record.checkedInAt)}${record.checkedOutAt ? ` · Checked out at ${formatTimestamp(record.checkedOutAt)}` : ""}`
         : "Start attendance when your shift begins."}</p>
       {early && <p className="muted">{clock(8 * 60 * 60 * 1000 - summary.net)} of work remaining. Breaks pause this timer. Leaving early requires a reason.</p>}
       <div className="actions">
-        {!snapshot && error && <button className="secondary" disabled={busy} onClick={() => {
-          setError("");
+        {attendanceError && <button className="secondary" disabled={busy} onClick={() => {
+          setAttendanceError("");
           void refresh();
         }}>Retry attendance</button>}
         {snapshot && !record && <button className="primary" disabled={busy}
@@ -420,6 +425,7 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
     </Confirmation>;
   if (attendanceOnly) return <>
     {error && <p className="error" role="alert">{error}</p>}
+    {attendanceError && <p className="error" role="alert">{attendanceError}</p>}
     {attendanceCard}
     {dialog}
   </>;
@@ -469,6 +475,10 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
           <span className="timezone">{formatTime.format(now)} IST</span>
         </div>}
         {error && <p className="error" role="alert">{error}</p>}
+        {attendanceError && (page === "Overview" || page === "My attendance" || page === "My breaks") &&
+          <div role="alert"><p className="error">{attendanceError}</p>
+            {page !== "Overview" && <button className="secondary" disabled={busy} onClick={() => void refresh()}>Retry attendance</button>}
+          </div>}
         {page === "Overview" && <>
           <div className="overview-grid employee-overview-grid">
             {attendanceCard}
@@ -502,11 +512,11 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
               </button>
             </div>
           </section>
-          <AttendanceHistory records={history?.slice(0, 5) ?? null} now={now} />
+          {(!attendanceError || history) && <AttendanceHistory records={history?.slice(0, 5) ?? null} now={now} />}
         </>}
-        {page === "My attendance" && <AttendanceHistory records={history} now={now} />}
+        {page === "My attendance" && (!attendanceError || history) && <AttendanceHistory records={history} now={now} />}
         {page === "My payslips" && <MyPayslips />}
-        {page === "My breaks" && <BreakHistory records={history} now={now} />}
+        {page === "My breaks" && (!attendanceError || history) && <BreakHistory records={history} now={now} />}
         {(page === "Leave requests" || page === "Support tickets") && <Requests key={page} page={page} employee={employee} />}
         {page === "My profile" && <EmployeeProfile employee={employee} accountBusy={busy} onUpdate={onProfileUpdate}
           onUnauthenticated={onLogout} onSignOutAll={() => requestSignOut(true)}
@@ -522,22 +532,23 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
 function AuthenticatedApp() {
   const [employee, setEmployee] = useState<Employee | null>();
   const [error, setError] = useState("");
+  const session = useRef<Promise<Employee | null> | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [personal, setPersonal] = useState(false);
   const logout = useCallback(() => { setPersonal(false); setEmployee(null); }, []);
 
   useEffect(() => {
     let current = true;
-    api<Employee | null>("/auth/session").then((result) => {
+    // Share the in-flight check across Strict Mode effect replays.
+    session.current ??= api<Employee | null>("/auth/session");
+    session.current.then((result) => {
       if (current) setEmployee(result);
     }).catch((cause: unknown) => {
       if (!current) return;
       if (cause instanceof ApiError && cause.status === 401) {
         setEmployee(null);
       } else {
-        setError(cause instanceof ApiError && cause.status === 503
-          ? "The workforce service is temporarily unavailable. Try again in a moment."
-          : message(cause));
+        setError(message(cause));
       }
     });
     return () => { current = false; };
@@ -545,14 +556,11 @@ function AuthenticatedApp() {
 
   // An empty root keeps the startup indicator in index.html visible.
   if (employee === undefined && !error) return null;
-  if (employee === undefined) return <main className="loading">
-    <Brand />
-    <p role="alert">{error}</p><button className="secondary" onClick={() => {
-      setError("");
-      setAttempt((value) => value + 1);
-    }}>Try again</button>
-  </main>;
-  if (!employee) return <SignIn onLogin={setEmployee} />;
+  if (!employee) return <SignIn onLogin={user => { setError(""); setEmployee(user); }} sessionError={error} retry={() => {
+    session.current = null;
+    setError("");
+    setAttempt((value) => value + 1);
+  }} />;
 
   const management = employee.role === "super-admin" || employee.roleCategory === "management";
   function updateProfile(updated: Employee) {

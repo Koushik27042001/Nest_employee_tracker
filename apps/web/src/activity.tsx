@@ -11,7 +11,7 @@ function duration(ms: number) {
     .map(v => String(v).padStart(2, "0")).join(":");
 }
 
-function download(filename: string, rows: string[][]) {
+export function download(filename: string, rows: string[][]) {
   const csv = rows.map(row => row.map(cell => {
     const value = /^[\s]*[=+@-]/u.test(cell) ? "'" + cell : cell;
     return '"' + value.replaceAll('"', '""') + '"';
@@ -23,7 +23,7 @@ function download(filename: string, rows: string[][]) {
   window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-function useReport<T>(path: string) {
+export function useReport<T>(path: string) {
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{ path: string; data?: T; error?: string }>();
   useEffect(() => {

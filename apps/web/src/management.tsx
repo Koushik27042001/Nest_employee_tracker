@@ -7,11 +7,12 @@ import { EmployeeProfile } from "./employee-profile";
 import { Requests, can } from "./requests";
 import type { RequestPage } from "./requests";
 
+import { Dashboard } from "./dashboard";
 import { ActivityReport } from "./activity";
 import { Payroll, MyPayslips } from "./payroll-ui";
 import { Website } from "./website";
 
-type Page = "Employees" | "Employee activity" | "Payroll" | "My payslips" | "Initial passwords" | "Employee accounts" | "Website Management" | "Workforce" | "Roles" | "My profile" | RequestPage;
+type Page = "Dashboard" | "Employees" | "Employee activity" | "Payroll" | "My payslips" | "Initial passwords" | "Employee accounts" | "Website Management" | "Workforce" | "Roles" | "My profile" | RequestPage;
 type PermissionGroup = { module: string; actions: string[] };
 type Role = {
   key: string; name: string; description: string; category: string; scope: string;
@@ -285,6 +286,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
     can(employee, "employee.create") && can(employee, "employee.assign"));
   const pages: Page[] = [
     ...(canViewEmployees ? ["Employees" as const] : []),
+    ...(canProvision ? ["Dashboard" as const] : []),
     ...(canViewWorkforce ? ["Workforce" as const] : []),
     ...(canProvision && !isSuperAdmin ? ["Employee accounts" as const] : []),
     ...(isHRTools ? ["Employee activity" as const] : []),
@@ -366,6 +368,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
         setEmployeeDetails(null);
       }
     } else if (page === "Workforce" && isSuperAdmin) {
+      setDirectory(null);
       void api<Directory>(`/management/workforce?page=${rosterPage}`).then(data => {
         if (active) setDirectory(data);
       }).catch(fail);
@@ -376,6 +379,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       if (appliedTeam) query.set("team", appliedTeam);
       if (appliedEmployeeId) query.set("employeeId", appliedEmployeeId);
       if (appliedAttendanceSearch) query.set("search", appliedAttendanceSearch);
+      setRoster(null);
       void api<AttendanceRoster>(`/management/attendance?${query.toString()}`).then((data) => {
         if (active) setRoster(data);
       }).catch(fail);
@@ -414,7 +418,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       else setError(message(cause));
     });
     return () => { active = false; };
-  }, [page, onLogout]);
+  }, [page, revision, onLogout]);
 
   async function submit<T>(
     path: string, body: object, method: string, success: string, form?: HTMLFormElement, afterSuccess?: (result: T) => void,
@@ -510,6 +514,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
         {error && <p className="error" role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
         {!isSuperAdmin && page === "Workforce" && <div style={{ marginBottom: "1rem" }}>{attendance}</div>}
+        {page === "Dashboard" && canProvision && <Dashboard />}
         {page === "Employee activity" && isHRTools && <ActivityReport />}
         {page === "Payroll" && canUsePayroll && <Payroll employee={employee} />}
         {page === "My payslips" && <MyPayslips />}

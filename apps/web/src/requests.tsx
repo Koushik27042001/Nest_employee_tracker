@@ -34,15 +34,17 @@ export function Requests({ page, employee }: { page: RequestPage; employee: Empl
   const [records, setRecords] = useState<RecordSummary[] | null>(null);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
     let current = true;
+    setLoadError("");
     api<RecordSummary[]>(leave && (!canReviewLeave || mine) ? "/leaves/me" : base).then((result) => {
       if (current) setRecords(result);
     }).catch((failure: unknown) => {
-      if (current) setError(message(failure));
+      if (current) setLoadError(message(failure));
     });
     return () => { current = false; };
   }, [base, canReviewLeave, leave, mine, revision]);
@@ -84,7 +86,7 @@ export function Requests({ page, employee }: { page: RequestPage; employee: Empl
     if (!record.attachment) return;
     setError("");
     try {
-      const response = await fetch(apiUrl(`${base}/${record._id}/attachment`), { credentials: "include" });
+      const response = await fetch(apiUrl(`${base}/${record._id}/attachment`), { credentials: "include", signal: AbortSignal.timeout(60000) });
       if (!response.ok) throw new Error("Download failed");
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
@@ -98,6 +100,9 @@ export function Requests({ page, employee }: { page: RequestPage; employee: Empl
   }
 
   return <div className="requests-layout">
+    {loadError && <div role="alert"><p className="error">{loadError}</p>
+      <button type="button" className="secondary" onClick={() => setRevision(value => value + 1)}>Try again</button>
+    </div>}
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {canCreate && <section className="panel profile">
@@ -133,7 +138,7 @@ export function Requests({ page, employee }: { page: RequestPage; employee: Empl
       {canReviewLeave && <button className="secondary" onClick={() => { setRecords(null); setMine(!mine); }}>
         {mine ? "View team requests" : "View my leave requests"}
       </button>}
-      {!records && !error && <p className="muted">Loading…</p>}
+      {!records && !loadError && <p className="muted">Loading…</p>}
       {records?.length === 0 && <p className="muted">{leave ? "No leave requests yet." : "No support tickets yet."}</p>}
       <div className="requests-list">
         {records?.map((record) => <article className="role-card" key={record._id}>

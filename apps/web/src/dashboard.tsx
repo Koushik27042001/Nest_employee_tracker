@@ -1,0 +1,235 @@
+import { useState } from "react";
+import { download, useReport } from "./activity";
+import "./dashboard.css";
+
+type Person = { id: string; name: string; department: string; active: boolean; current: boolean; completedToday: boolean };
+type Entry = { id: string; date: string; start: string; end?: string; net: number; breaks: number; status: string };
+type Report = { people: Person[]; rows: Entry[]; asOf: string };
+const india = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
+const stamp = (date?: string) => date ? india.format(new Date(date)) : "";
+const hours = (ms: number) => (ms / 3600000).toFixed(1);
+const iso = (date: Date) => date.toISOString().slice(0, 10);
+const day = 86400000;
+const empty = () => ({ count: 0, completed: 0, net: 0 });
+type Stats = ReturnType<typeof empty>;
+function add(stats: Stats, row: Entry) {
+  stats.count++;
+  if (row.end) stats.completed++;
+  stats.net += row.net;
+}
+function period(date: string, grouping: string) {
+  if (grouping === "Month") return date.slice(0, 7);
+  if (grouping === "Day") return date;
+  const d = new Date(date);
+  return iso(new Date(d.getTime() - (d.getUTCDay() + 6) % 7 * day));
+}
+
+function Trend({ title, series, work = false }: { title: string; series: Map<string, Stats>; work?: boolean }) {
+  const items = [...series];
+  const lines = work ? ["Working hours"] : ["Check-ins", "Completed"];
+  const value = (s: Stats, i: number) => work ? s.net / 3600000 : i ? s.completed : s.count;
+  const step = Math.max(1, Math.ceil(Math.max(...items.map(([, s]) => value(s, 0))) / 4));
+  const x = (i: number) => items.length === 1 ? 274 : 46 + 456 * i / (items.length - 1);
+  const y = (v: number) => 164 - v * 36 / step;
+  return <section className="panel"><h2>{title}</h2>
+    <div className="dash-key">{lines.map(label => <span key={label}>{label}</span>)}</div>
+    <svg viewBox="0 0 548 198" role="img" aria-label={title}>
+      {[0, 1, 2, 3, 4].map(i => <g key={i}>
+        <line x1="46" x2="502" y1={y(step * i)} y2={y(step * i)} stroke="#dce4ec" />
+        <text x="38" y={y(step * i) + 4} textAnchor="end">{step * i}</text>
+      </g>)}
+      {lines.map((label, index) => <polyline key={label} fill="none" stroke={index ? "#098578" : "#3565c0"}
+        strokeWidth="3" strokeDasharray={index ? "6 3" : undefined}
+        points={items.map(([, s], i) => x(i) + "," + y(value(s, index))).join(" ")} />)}
+      {items.map(([key, s], i) => <g key={key}>
+        {lines.map((label, j) => <circle key={label} cx={x(i)} cy={y(value(s, j))} r={items.length > 60 ? 1 : 3} fill={j ? "#098578" : "#3565c0"} />)}
+        {(i === 0 || i === items.length - 1 || (items.length > 2 && i === Math.floor(items.length / 2))) &&
+          <text x={x(i)} y="188" textAnchor="middle">{key}</text>}
+        <rect x={x(i) - 228 / Math.max(items.length - 1, 1)} width={456 / Math.max(items.length - 1, 1)} height="168" fill="transparent">
+          <title>{key + " · " + lines.map((label, j) => label + " " + value(s, j).toFixed(work ? 1 : 0)).join(" · ")}</title>
+        </rect>
+      </g>)}
+    </svg>
+  </section>;
+}
+
+function ReportTable({ headers, rows, page, change }: {
+  headers: string[]; rows: string[][]; page: number; change: (n: number) => void;
+}) {
+  const pages = Math.max(1, Math.ceil(rows.length / 20));
+  const index = Math.min(page, pages - 1);
+  return <>
+    <div className="dash-scroll"><table><thead><tr>{headers.map(h => <th key={h}>{h}</th>)}</tr></thead>
+      <tbody>{rows.slice(index * 20, index * 20 + 20).map((row, i) =>
+        <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}</tbody>
+    </table></div>
+    {!rows.length && <p>No matching records.</p>}
+    <div className="dash-tools"><span>Page {index + 1} of {pages}</span>
+      <button className="secondary" disabled={!index} onClick={() => change(index - 1)}>Previous</button>
+      <button className="secondary" disabled={index + 1 >= pages} onClick={() => change(index + 1)}>Next</button>
+    </div>
+  </>;
+}
+
+const lanes = ["No check-in", "Working", "On break", "Completed"] as const;
+
+function AttendanceBoard({ people, rows, asOf }: { people: Person[]; rows: Entry[]; asOf: string }) {
+  const entries = new Map(rows.map(row => [row.id, row]));
+  const columns = lanes.map(() => [] as Person[]);
+  for (const person of people) {
+    const entry = entries.get(person.id);
+    const lane = !entry ? 0 : entry.end ? 3 : entry.status === "on-break" ? 2 : 1;
+    columns[lane].push(person);
+  }
+  return <section aria-label="Attendance Kanban">
+    <div className="dash-tools">
+      <h2>Attendance Kanban</h2>
+      <span>{people.length} employees · Updated {stamp(asOf)} IST</span>
+    </div>
+    <p className="muted">Cards reflect attendance for the selected business date. No check-in means there is no record for that date.</p>
+    <div className="attendance-board">
+      {lanes.map((lane, i) => <section key={lane} aria-label={lane} className="attendance-lane">
+        <h3>{lane}<span>{columns[i].length}</span></h3>
+        <div className="attendance-stack">
+          {!columns[i].length && <p className="muted">No employees</p>}
+          {columns[i].map(person => {
+            const row = entries.get(person.id);
+            return <article key={person.id}>
+              <strong>{person.name}</strong>
+              <small>{person.id} · {person.department || "Unassigned"}</small>
+              {!person.active && <small>Inactive account</small>}
+              {row && <>
+                <div className="attendance-time">{hours(row.net)} h worked</div>
+                <details>
+                  <summary>Shift details</summary>
+                  <p>In · {stamp(row.start)} IST</p>
+                  {row.end && <p>Out · {stamp(row.end)} IST</p>}
+                  <p>Breaks · {Math.round(row.breaks / 60000)} min</p>
+                </details>
+              </>}
+            </article>;
+          })}
+        </div>
+      </section>)}
+    </div>
+  </section>;
+}
+
+export function Dashboard() {
+  const today = iso(new Date(Date.now() + 330 * 60000));
+  const [rangeStart, setFrom] = useState(today.slice(0, 8) + "01");
+  const [rangeEnd, setTo] = useState(today);
+  const [group, setGroup] = useState("Day");
+  const [department, setDepartment] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [view, setView] = useState<"summary" | "records" | "board">("summary");
+  const [boardDate, setBoardDate] = useState(today);
+  const board = view === "board";
+  const records = view === "records";
+  const from = board ? boardDate : rangeStart;
+  const to = board ? boardDate : rangeEnd;
+  const valid = from && to && from <= to && Date.parse(to) - Date.parse(from) <= 365 * day;
+  const { data, error, refresh } = useReport<Report>(valid ? `/management/dashboard?from=${from}&to=${to}` : "");
+  const people = (data?.people ?? []).filter(p => (!department || p.department === department) &&
+    (p.name + " " + p.id).toLowerCase().includes(search.trim().toLowerCase()));
+  const staff = new Map(people.map(p => [p.id, { ...p, ...empty() }]));
+  const rows = (data?.rows ?? []).filter(r => staff.has(r.id) && r.date >= from && r.date <= to);
+  const departments = new Map<string, Stats>();
+  for (const p of people) departments.set(p.department, empty());
+  const series = new Map<string, Stats>();
+  if (valid) for (let t = Date.parse(from); t <= Date.parse(to); t += day) {
+    series.set(period(iso(new Date(t)), group), empty());
+  }
+  const total = empty();
+  for (const row of rows) {
+    const person = staff.get(row.id)!;
+    add(person, row);
+    add(departments.get(person.department)!, row);
+    add(series.get(period(row.date, group))!, row);
+    add(total, row);
+  }
+  const cards = [
+    ["Total employees", people.length], ["Active employees", people.filter(p => p.active).length],
+    ["Currently checked in", people.filter(p => p.current).length],
+    ["Completed today", people.filter(p => p.completedToday).length],
+    ["Average working hours", hours(total.net / (total.count || 1))],
+  ];
+  const summary = ["Employee ID", "Name", "Department", "Check-ins", "Completed", "Incomplete", "Working hours"];
+  const activity = [...staff.values()].map(p =>
+    [p.id, p.name, p.department, String(p.count), String(p.completed), String(p.count - p.completed), hours(p.net)]);
+  const detail = ["Employee ID", "Name", "Department", "Business date", "Check-in (IST)", "Check-out (IST)", "Break minutes", "Working hours", "Status"];
+  const entries = rows.map(r => {
+    const p = staff.get(r.id)!;
+    return [r.id, p.name, p.department, r.date, stamp(r.start), stamp(r.end), (r.breaks / 60000).toFixed(1),
+      hours(r.net), r.end ? "Completed" : r.status === "on-break" ? "On break" : "Checked in"];
+  });
+  const max = Math.max(1, ...[...departments.values()].map(d => d.count));
+  const percentage = 100 * total.completed / (total.count || 1);
+  function toggle() { setView(view === "summary" ? "records" : "summary"); setPage(0); }
+  return <div className="dash">
+    <div className="dash-tools">
+      <button className="primary" onClick={toggle}>{view === "summary" ? "Attendance records" : "Back to dashboard"}</button>
+      {!board && <button className="secondary" onClick={() => {
+        setBoardDate(rangeEnd || today);
+        setView("board");
+        setPage(0);
+      }}>Kanban board</button>}
+      <button className="secondary" disabled={!data} onClick={() => download("summary-" + from + "-" + to, [summary, ...activity])}>Summary CSV</button>
+      <button className="secondary" disabled={!data} onClick={() => download("attendance-" + from + "-" + to, [detail, ...entries])}>Employee attendance CSV</button>
+      <button className="secondary" disabled={!valid} onClick={refresh}>Refresh</button>
+    </div>
+    <section className="panel dash-filter" onChange={() => setPage(0)}>
+      {board ? <label>Business date<input type="date" value={boardDate} onChange={e => setBoardDate(e.target.value)} /></label> : <>
+      <label>From<input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label>
+      <label>To<input type="date" value={to} onChange={e => setTo(e.target.value)} /></label>
+      </>}
+      <label>Department<select value={department} onChange={e => setDepartment(e.target.value)}>
+        <option value="">All departments</option>
+        {[...new Set(data?.people.map(p => p.department))].sort().map(d => <option key={d}>{d}</option>)}
+      </select></label>
+      <label>Find employee<input placeholder="Name or employee ID" value={search} onChange={e => setSearch(e.target.value)} /></label>
+      {view === "summary" && <label>Group by<select value={group} onChange={e => setGroup(e.target.value)}>
+        <option>Day</option><option>Week</option><option>Month</option>
+      </select></label>}
+    </section>
+    {!valid ? <p role="alert">Choose a valid date range of up to 366 days.</p> : error ? <p role="alert" className="error">{error}</p>
+      : !data ? <p role="status">Loading attendance…</p> : board ?
+        <AttendanceBoard key={boardDate} people={people} rows={rows} asOf={data.asOf} /> : records ? <section className="panel">
+        <h2>Attendance records</h2><ReportTable headers={detail} rows={entries} page={page} change={setPage} />
+      </section> : <>
+      <div className="dash-cards">{cards.map(([name, value]) => <section className="panel" key={name}>
+        {name}<strong>{value}</strong></section>)}</div>
+      <div className="dash-tools"><strong>Recorded working time {hours(total.net)} hours</strong>
+        <span>Average per check-in, excluding breaks · Updated {stamp(data.asOf)} IST</span></div>
+      {!rows.length ? <p>No attendance records match these filters.</p> : <div className="dash-charts">
+        <Trend title="Attendance trend" series={series} />
+        <section className="panel"><h2>Attendance status</h2>
+          <div className="dash-pie-wrap">
+            <div className="dash-pie" style={{ background: `conic-gradient(#098578 ${percentage}%, #ef953f 0)` }}>
+              <strong>{percentage.toFixed(0)}%</strong></div>
+            <div><p>{total.count} check-ins</p><p className="dash-complete">{total.completed} completed</p>
+              <p className="dash-open">{total.count - total.completed} incomplete</p></div>
+          </div>
+          <small>Incomplete includes open shifts and breaks.</small>
+        </section>
+        <Trend title="Recorded working hours" series={series} work />
+        <section className="panel"><h2>Attendance by department</h2>
+          <div className="dash-key dept"><span>Completed</span><span>Incomplete</span></div>
+          <div className="dash-bars">{[...departments].map(([name, d]) => <div key={name}>
+            <div>{name || "Unassigned"} · {d.completed} completed · {d.count - d.completed} incomplete</div>
+            <div className="dash-bar"><i style={{ width: d.completed / max * 100 + "%" }} /><i style={{ width: (d.count - d.completed) / max * 100 + "%" }} /></div>
+          </div>)}</div>
+        </section>
+      </div>}
+      <section className="panel"><h2>Employee activity</h2>
+        <ReportTable headers={summary} rows={activity} page={page} change={setPage} />
+      </section>
+      <section className="panel"><h2>Recent attendance records</h2>
+        {entries.slice(0, 5).map(([id, name, , date, start, , , , status]) =>
+          <p className="dash-recent" key={id + date}><strong>{id} · {name}</strong> Check-in {start} IST · {status}</p>)}
+        <button className="secondary" onClick={toggle}>View all attendance records</button>
+      </section>
+    </>}
+  </div>;
+}
