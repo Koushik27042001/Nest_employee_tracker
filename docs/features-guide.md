@@ -153,7 +153,9 @@ Built-in role permissions are defined in the API. The table summarizes the inten
 | Floor Admin | Scoped employee and attendance visibility. |
 | AM (Assistant Manager) | Scoped employee, attendance, leave, and ticket visibility. |
 | Team Leader | Team-scoped employee visibility and account creation for agents in the assigned team; team attendance roster. |
+| RM (Reporting Manager) | Team-scoped employee and attendance visibility. |
 | Collection Department | Collection records and associated reports, within department scope. |
+| Tech | Built-in management role, available for authorized account creation. |
 | Calling Agent | Personal attendance and breaks, own leave requests, and support tickets. |
 
 Custom roles use one of the defined scopes:

@@ -267,21 +267,37 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
 
   it("lets HR issue team leader credentials but blocks broader roles", async () => {
     const app = appFor("employee", "hr");
-    const create = vi.spyOn(Employee, "create").mockResolvedValueOnce(new Employee(account) as never);
+    const create = vi.spyOn(Employee, "create")
+      .mockResolvedValueOnce(new Employee(account) as never)
+      .mockResolvedValueOnce(new Employee({ ...account, workforceRole: "tech" }) as never);
     const find = vi.spyOn(WorkforceRole, "find").mockReturnValue({
       sort: vi.fn().mockReturnThis(), lean: async () => [],
     } as never);
     try {
       const roles = await request(app).get("/admin/account-roles").expect(200);
-      expect(roles.body.data.map((r: { key: string }) => r.key)).toEqual(["hr", "floor-admin", "am", "team-leader", "calling-agent"]);
+      expect(roles.body.data.map((r: { key: string }) => r.key)).toEqual(["hr", "floor-admin", "am", "team-leader", "rm", "tech", "calling-agent"]);
       expect(roles.body.data).toEqual(expect.arrayContaining([
         { key: "floor-admin", name: "Floor Admin", category: "management", status: "active" },
         { key: "am", name: "AM (Assistant Manager)", category: "management", status: "active" },
+        { key: "rm", name: "RM (Reporting Manager)", category: "management", status: "active" },
+        { key: "tech", name: "Tech", category: "management", status: "active" },
+      ]));
+      const directoryQuery = {
+        sort: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([]),
+      };
+      find.mockReturnValue(directoryQuery as never);
+      const directory = await request(appFor("super-admin")).get("/admin/roles").expect(200);
+      expect(directory.body.data).toEqual(expect.arrayContaining([
+        expect.objectContaining({ key: "rm", name: "RM (Reporting Manager)", category: "management", scope: "team" }),
+        expect.objectContaining({ key: "tech", name: "Tech", category: "management" }),
       ]));
       await request(app).post("/admin/employees").send({ ...account, roleKey: "team-leader" }).expect(201);
+      const { body } = await request(app).post("/admin/employees")
+        .send({ ...account, employeeId: "NEST-TECH-0020", roleKey: "tech" }).expect(201);
+      expect(body.data.roleName).toBe("Tech");
       await request(app).post("/admin/employees").send({ ...account, roleKey: "admin" }).expect(403);
       await request(app).post("/admin/employees").send({ ...account, roleKey: "super-admin" }).expect(400);
-      expect(create).toHaveBeenCalledTimes(1);
+      expect(create).toHaveBeenCalledTimes(2);
     } finally {
       create.mockRestore();
       find.mockRestore();
@@ -291,12 +307,24 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
   it.each([
     { roleKey: "floor-admin", scope: "team" },
     { roleKey: "am", scope: "department" },
+    { roleKey: "rm", scope: "team" },
+    { roleKey: "tech", scope: "department" },
   ])("lets HR create a scoped $roleKey account without granting provisioning rights", async ({ roleKey, scope }) => {
     const create = vi.spyOn(Employee, "create").mockResolvedValueOnce(new Employee(account) as never);
     try {
       await request(appFor("employee", "hr")).post("/admin/employees").send({ ...account, roleKey }).expect(201);
       const stored = new Employee(create.mock.calls[0][0]);
-      expect(await workforceAccess(stored)).toMatchObject({ roleKey, roleCategory: "management", scope });
+      const access = await workforceAccess(stored);
+      expect(access).toMatchObject({ roleKey, roleCategory: "management", scope });
+      if (roleKey === "rm") {
+        expect(access.permissions).toEqual(expect.arrayContaining(["employee.view", "attendance.view"]));
+        expect(access.permissions).not.toContain("employee.create");
+      }
+      if (roleKey === "tech") {
+        expect(access.permissions).not.toContain("employee.view");
+        await request(appFor("employee", "tech")).get("/employees").expect(403);
+        await request(appFor("employee", "tech")).get("/management/workforce").expect(403);
+      }
       await request(appFor("employee", roleKey)).post("/admin/employees").send(account).expect(403);
       expect(create).toHaveBeenCalledTimes(1);
     } finally {
@@ -484,11 +512,11 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     }
   });
 
-  it("includes attendance, payroll, support tickets and activity in HR employee details", async () => {
+  it("includes attendance, payroll, support tickets and activity in HR Tech employee details", async () => {
     const hr = appFor("employee", "hr");
     const target = new Employee({
-      employeeId: "NEST-AGT-0011", name: "HR Agent", email: "hr-agent@example.org",
-      department: "Operations", team: "Support", workforceRole: "calling-agent",
+      employeeId: "NEST-TECH-0011", name: "Tech Employee", email: "tech-employee@example.org",
+      department: "Operations", team: "Support", workforceRole: "tech",
       shift: { name: "Day", start: "09:00", end: "18:00" },
     });
     vi.spyOn(Employee, "findOne").mockReturnValue({ select: vi.fn().mockResolvedValue(target) } as never);
@@ -502,7 +530,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     const activity = vi.spyOn(Activity, "find").mockReturnValue(query() as never);
     const audit = vi.spyOn(AuditLog, "create").mockResolvedValue([] as never);
     try {
-      const { body } = await request(hr).get("/employees/nest-agt-0011/details").expect(200);
+      const { body } = await request(hr).get("/employees/nest-tech-0011/details").expect(200);
       expect(body.data.sections).toEqual({ attendance: true, payroll: true, tickets: true, activity: true });
       expect(attendance).toHaveBeenCalledWith({ employee: target._id });
       expect(payroll).toHaveBeenCalledWith({ employee: target._id });

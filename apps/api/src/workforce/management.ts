@@ -56,7 +56,9 @@ const permissions = {
   "team-leader": [
     "employee.view", "employee.create", "attendance.view",
   ],
+  rm: ["employee.view", "attendance.view"],
   collections: ["collection.view", "collection.manage", "report.view"],
+  tech: [],
   "calling-agent": [
     "attendance.view", "attendance.create", "attendance.update",
     "break.view", "break.create", "break.update", "leave.create", "ticket.create", "ticket.update",
@@ -93,7 +95,9 @@ const templates = [
   { key: "floor-admin", name: "Floor Admin", category: "management", scope: "team" },
   { key: "am", name: "AM (Assistant Manager)", category: "management", scope: "department" },
   { key: "team-leader", name: "Team Leader", category: "management", scope: "team" },
+  { key: "rm", name: "RM (Reporting Manager)", category: "management", scope: "team" },
   { key: "collections", name: "Collection Department", category: "management", scope: "department" },
+  { key: "tech", name: "Tech", category: "management", scope: "department" },
   { key: "calling-agent", name: "Calling Agent", category: "agent", scope: "self" },
 ] as const;
 
