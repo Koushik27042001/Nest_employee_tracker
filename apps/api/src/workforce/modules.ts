@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Cloudinary } from "../cloudinary.ts";
 import { attachmentBody, readSubmission, saveSubmission, sendAttachment, uploadAttachment } from "./attachments.ts";
 import {
-  accountManager, activeManagementRoleKeys, assignableRole, employeeTextSearch, mayDelegateRole, provisionEmployee, rosterEmployees,
+  accountManager, activeManagementRoleKeys, canProvisionAccounts, assignableRole, employeeTextSearch, mayDelegateRole, provisionEmployee, rosterEmployees,
   resolveReportingManager, scopedEmployees, workforceAccess,
 } from "./management.ts";
 import { Activity } from "./hr.ts";
@@ -17,6 +17,7 @@ import {
   SystemSetting, Team,
 } from "./models.ts";
 import { Employee, Attendance } from "./models.ts";
+import { birthDate } from "./birthdays.ts";
 import { attendanceTotals } from "./time.ts";
 
 function audit(request: Request & { employeeId?: string }, action: string, resourceType: string, resourceId?: string, details?: unknown) {
@@ -148,9 +149,10 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
     const actor = response.locals.employee;
     const access = await workforceAccess(actor);
     const employeeId = String(request.params.employeeId).trim().toUpperCase();
+    const showBirthDate = canProvisionAccounts(actor, access);
     const employeeScope = await rosterEmployees(actor, access.scope);
     const person = await Employee.findOne({ ...employeeScope, employeeId })
-      .select("employeeId name email department team designation reportingManager joiningDate employmentType workMode personalEmail mobile emergencyContact active shift workforceRole");
+      .select("employeeId name email department team designation reportingManager joiningDate employmentType workMode personalEmail mobile emergencyContact active shift workforceRole" + (showBirthDate ? " +dateOfBirth" : ""));
     if (!person) return response.status(404).json({ error: { code: "EMPLOYEE_NOT_FOUND", message: "Employee not found in your access scope." } });
 
     const targetAccess = await workforceAccess(person);
@@ -179,6 +181,7 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
         role: person.role,
         employeeId: person.employeeId, name: person.name, email: person.email,
         department: person.department, team: person.team, designation: person.designation,
+        ...(showBirthDate ? { dateOfBirth: person.dateOfBirth ?? null } : {}),
         reportingManager: person.reportingManager, joiningDate: person.joiningDate,
         employmentType: person.employmentType, workMode: person.workMode, shift: person.shift,
         roleKey: targetAccess.roleKey, roleName: targetAccess.roleName,
@@ -203,7 +206,7 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
   });
 
   router.post("/employees", requirePermission("employee.create"), async (request, response) => {
-    const input = employeeInput.safeParse(request.body);
+    const input = employeeInput.extend({ dateOfBirth: birthDate.optional() }).safeParse(request.body);
     if (!input.success) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the employee details." } });
     const { workforceRole = "calling-agent", ...account } = input.data;
     const role = await assignableRole(workforceRole);

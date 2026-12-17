@@ -1,0 +1,1 @@
+export default { testDir: "./tests/browser", use: { channel: "msedge", baseURL: "http://localhost:5199" } };

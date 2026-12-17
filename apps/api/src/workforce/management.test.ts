@@ -63,6 +63,36 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     return app;
   }
 
+  it("limits birthday updates to authorized creators and the leader's agent roster", async () => {
+    const url = "/employees/NEST-AGT-0010/date-of-birth";
+    const payload = { dateOfBirth: "2000-02-29" };
+    const tl = appFor("employee", "team-leader");
+    const keys = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue([] as never);
+    const update = vi.spyOn(Employee, "updateOne").mockResolvedValue({ matchedCount: 1 } as never);
+    const audit = vi.spyOn(AuditLog, "create").mockResolvedValue([] as never);
+    try {
+      await request(appFor("employee", "floor-admin")).put(url).send(payload).expect(403);
+      await request(tl).put(url).send({ dateOfBirth: "2025-02-29" }).expect(400);
+      await request(tl).put(url).send({ dateOfBirth: "2999-01-01" }).expect(400);
+      await request(tl).put(url).send({ ...payload, role: "super-admin" }).expect(400);
+      expect(update).not.toHaveBeenCalled();
+      await request(tl).put(url).send(payload).expect(204);
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({
+        employeeId: "NEST-AGT-0010", team: account.team, role: "employee", workforceRole: { $in: ["calling-agent", null] },
+        $or: [{ department: account.department }, { reportingManager: "TL001" }],
+      }), { $set: payload }, { runValidators: true });
+      await request(appFor("employee", "hr")).put(url).send({ dateOfBirth: null }).expect(204);
+      expect(update.mock.calls[1][1]).toEqual({ $unset: { dateOfBirth: 1 } });
+      update.mockResolvedValueOnce({ matchedCount: 0 } as never);
+      await request(tl).put(url).send(payload).expect(404);
+      expect(audit).toHaveBeenCalledTimes(2);
+    } finally {
+      keys.mockRestore();
+      update.mockRestore();
+      audit.mockRestore();
+    }
+  });
+
   it("restricts the dashboard to account creators and validates the range", async () => {
     const path = "/management/dashboard?from=2026-01-01&to=2026-01-31";
     await request(appFor("employee")).get(path).expect(403);
@@ -224,7 +254,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
 
   it.each(["/admin/employees", "/employees"])("saves an agent in another department under the signed-in TL via %s", async path => {
     const tl = appFor("employee", "team-leader");
-    const agent = { employeeId: "NEST-AGT-0091", name: "Test Agent", email: "agent@example.org",
+    const agent = { employeeId: "NEST-AGT-0091", name: "Test Agent", email: "agent@example.org", dateOfBirth: "1990-08-16",
       department: "Sales", team: account.team };
     const create = vi.spyOn(Employee, "create").mockResolvedValueOnce(new Employee(agent) as never);
     try {
@@ -310,7 +340,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     const tl = appFor("employee", "team-leader");
     const keys = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue([] as never);
     const target = new Employee({
-      employeeId: "NEST-AGT-0010", name: "Team Agent", email: "agent@example.org",
+      employeeId: "NEST-AGT-0010", dateOfBirth: "1992-06-03", name: "Team Agent", email: "agent@example.org",
       department: "Operations", team: "Support", workforceRole: "calling-agent",
       shift: { name: "Day", start: "09:00", end: "18:00" },
     });
@@ -333,6 +363,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
         employeeId: "NEST-AGT-0010",
       });
       expect(body.data.sections).toEqual({ attendance: true, payroll: false, tickets: false, activity: false });
+      expect(body.data.employee.dateOfBirth).toBe("1992-06-03");
       expect(body.data.employee.mobile).toBeNull();
       expect(attendance).toHaveBeenCalledWith({ employee: target._id });
       expect(payroll).not.toHaveBeenCalled();

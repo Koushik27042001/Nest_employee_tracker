@@ -33,6 +33,7 @@ type ReportingManagerOption = {
 type EmployeeDirectory = { rows: EmployeeRow[]; total: number; page: number; pageSize: number; hasNext: boolean };
 type EmployeeDetails = {
   employee: Employee & {
+    dateOfBirth?: string | null;
     roleKey: string; roleName: string; reportingManager?: string; joiningDate?: string;
     employmentType?: string; workMode?: string; personalEmail: string | null; mobile: string | null;
     emergencyContact: { name: string; phone: string } | null;
@@ -117,11 +118,14 @@ function RoleCard({ role }: { role: Role }) {
   </article>;
 }
 
-function EmployeeDetailsPanel({ details, managers, canUpdate, busy, onSaveReportingManager }: {
+const todayInIndia = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+
+function EmployeeDetailsPanel({ details, managers, canUpdate, busy, onSaveReportingManager, onSaveBirthDate }: {
   details: EmployeeDetails;
   managers: ReportingManagerOption[];
   canUpdate: boolean;
   busy: boolean;
+  onSaveBirthDate?: (employeeId: string, dateOfBirth: string | null) => void;
   onSaveReportingManager: (employeeId: string, managerId: string) => void;
 }) {
   const person = details.employee;
@@ -148,6 +152,14 @@ function EmployeeDetailsPanel({ details, managers, canUpdate, busy, onSaveReport
           <div><dt>Employment type / work mode</dt><dd>{[person.employmentType, person.workMode].filter(Boolean).join(" · ") || "—"}</dd></div>
           <div><dt>Shift</dt><dd>{person.shift.name} · {person.shift.start}–{person.shift.end} IST</dd></div>
         </dl>
+        {onSaveBirthDate && <form className="manager-assignment" onSubmit={event => {
+          event.preventDefault();
+          onSaveBirthDate(person.employeeId, String(new FormData(event.currentTarget).get("dateOfBirth") || "") || null);
+        }}>
+          <label>Date of birth<input type="date" name="dateOfBirth" max={todayInIndia()}
+            defaultValue={person.dateOfBirth ?? ""} disabled={busy} /></label>
+          <button className="secondary" disabled={busy}>Save date of birth</button>
+        </form>}
         {canUpdate && <form className="manager-assignment" onSubmit={(event) => {
           event.preventDefault();
           onSaveReportingManager(person.employeeId, managerId);
@@ -484,6 +496,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       email: data.get("email"),
       department: data.get("department"),
       team: data.get("team"),
+      dateOfBirth: data.get("dateOfBirth") || undefined,
       reportingManager: isTL ? employee.employeeId : data.get("reportingManager") || null,
       roleKey: isTL ? "calling-agent" : accountRole,
       shift: { name: data.get("shiftName"), start: data.get("shiftStart"), end: data.get("shiftEnd") },
@@ -575,6 +588,10 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
           {selectedEmployeeId && !employeeDetails && !error && <p className="muted">Loading employee details…</p>}
           {employeeDetails && <EmployeeDetailsPanel details={employeeDetails} managers={reportingManagers}
             canUpdate={isSuperAdmin || can(employee, "employee.update")} busy={busy}
+            onSaveBirthDate={canProvision ? (employeeId, dateOfBirth) => void submit(
+              "/employees/" + encodeURIComponent(employeeId) + "/date-of-birth",
+              { dateOfBirth }, "PUT", "Date of birth updated.",
+            ) : undefined}
             onSaveReportingManager={(employeeId, managerId) => void submit(
               `/employees/${encodeURIComponent(employeeId)}`,
               { reportingManager: managerId || null }, "PUT", "Reporting manager updated.",
@@ -696,6 +713,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
               <label>New employee ID<input name="employeeId" placeholder={isTL ? "NEST-AGT-0002" : "NEST-MGT-0002"} required maxLength={80} /></label>
               <label>Full name<input name="name" required maxLength={120} /></label>
               <label>Official email<input name="email" type="email" required maxLength={254} /></label>
+              <label>Date of birth<input name="dateOfBirth" type="date" max={todayInIndia()} /></label>
               <label>Department<input name="department" required maxLength={120} placeholder="Enter department" /></label>
               <label>Team<input name="team" required maxLength={120} readOnly={isTL} defaultValue={isTL ? employee.team : undefined} /></label>
               <label>Reporting manager{isTL ? <input readOnly value={employee.name + " (" + employee.employeeId + ")"} /> :

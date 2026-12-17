@@ -43,3 +43,13 @@
 .attendance-stack details { margin-top:.7rem; padding-top:.5rem; border-top:1px solid var(--border); font-size:.8rem; }
 .attendance-stack summary { cursor:pointer; font-weight:600; }
 .attendance-stack details p { margin:.5rem 0 0; }
+
+.dash .dash-birthdays { border-left: 4px solid var(--orange); }
+.dash-birthdays h2, .dash-birthdays p { margin: 0; }
+.dash-birthdays p { margin-top: .65rem; font-size: .9rem; }
+.dash-birthdays ul { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr)); gap: .8rem; margin: 1rem 0 0; padding: 0; max-height: 15rem; overflow: auto; }
+.dash-birthdays li { display: flex; align-items: center; flex-wrap: wrap; gap: .7rem; padding: .75rem; background: #f7f9fc; border-radius: .65rem; font-size: .9rem; }
+.dash-birthdays time { background: #fff0de; border-radius: .5rem; padding: .6rem; color: #924600; font-weight: 700; }
+.dash-birthdays li div { flex: 1 1 8rem; overflow-wrap: anywhere; }
+.dash-birthdays small { display: block; color: var(--muted); margin-top: .2rem; }
+.dash-birthdays b { color: #057566; font-size: .8rem; }

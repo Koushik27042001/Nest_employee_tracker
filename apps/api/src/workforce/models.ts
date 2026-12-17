@@ -17,6 +17,7 @@ const employeeSchema = new Schema({
   designation: String,
   reportingManager: String,
   projects: { type: [String], default: [] },
+  dateOfBirth: { type: String, select: false },
   joiningDate: String,
   employmentType: String,
   workMode: String,

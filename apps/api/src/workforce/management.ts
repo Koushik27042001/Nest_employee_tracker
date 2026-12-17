@@ -2,6 +2,7 @@ import type { RequestHandler, Router } from "express";
 import { createHmac, randomBytes } from "node:crypto";
 import bcrypt from "bcrypt";
 import { model, Schema } from "mongoose";
+import { birthDate, upcomingBirthdays } from "./birthdays.ts";
 import { attendanceTotals, businessDate } from "./time.ts";
 import { z } from "zod";
 import { Attendance, AuditLog, Employee } from "./models.ts";
@@ -76,6 +77,7 @@ const employeeAccountInput = z.object({
   roleKey: z.string().min(1).max(80),
   department: z.string().trim().min(1).max(120),
   team: z.string().trim().min(1).max(120),
+  dateOfBirth: birthDate.optional(),
   reportingManager: z.string().trim().max(80).nullable().optional(),
   shift: z.object({
     name: z.string().trim().min(1).max(120),
@@ -134,6 +136,11 @@ function isDuplicate(error: unknown) {
 }
 
 type WorkforceAccess = Awaited<ReturnType<typeof workforceAccess>>;
+
+export function canProvisionAccounts(actor: InstanceType<typeof Employee>, access: WorkforceAccess) {
+  return actor.role === "super-admin" || (access.permissions.includes("employee.create") &&
+    (access.roleKey === "team-leader" || (access.scope === "organization" && access.permissions.includes("employee.assign"))));
+}
 
 function requirePermission(permission: string): RequestHandler {
   return async (_request, response, next) => {
@@ -269,11 +276,33 @@ export function mountManagementRoutes(router: Router, secret?: string) {
       return response.json(unavailable);
     response.json({ data: { available: true, employeeId, email: employee.email, password } });
   });
+  router.put("/employees/:employeeId/date-of-birth", requirePermission("employee.create"), async (request, response) => {
+    const actor: InstanceType<typeof Employee> = response.locals.employee;
+    const access: WorkforceAccess = response.locals.workforceAccess;
+    if (!canProvisionAccounts(actor, access)) {
+      return response.status(403).json({ error: { code: "FORBIDDEN", message: "Employee account creation access required." } });
+    }
+    const input = z.object({ dateOfBirth: birthDate.nullable() }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({
+      error: { code: "INVALID_BIRTH_DATE", message: "Enter a valid date of birth that is not in the future." },
+    });
+    const employeeId = String(request.params.employeeId).trim().toUpperCase();
+    const { dateOfBirth } = input.data;
+    const result = await Employee.updateOne(
+      { ...await rosterEmployees(actor, access.scope), employeeId },
+      dateOfBirth ? { $set: { dateOfBirth } } : { $unset: { dateOfBirth: 1 } },
+      { runValidators: true },
+    );
+    if (!result.matchedCount) return response.status(404).json({
+      error: { code: "EMPLOYEE_NOT_FOUND", message: "Employee not found in your access scope." },
+    });
+    await AuditLog.create({ actorId: actor.employeeId, action: "employee.date-of-birth.update", resourceType: "employee", resourceId: employeeId });
+    response.sendStatus(204);
+  });
   router.get("/management/dashboard", requirePermission("employee.create"), async (request, response) => {
     const actor: InstanceType<typeof Employee> = response.locals.employee;
     const access: WorkforceAccess = response.locals.workforceAccess;
-    if (actor.role !== "super-admin" && access.roleKey !== "team-leader" &&
-        (access.scope !== "organization" || !access.permissions.includes("employee.assign"))) {
+    if (!canProvisionAccounts(actor, access)) {
       return response.status(403).json({ error: { code: "FORBIDDEN", message: "Employee account creation access required." } });
     }
     const range = z.object({ from: z.iso.date(), to: z.iso.date() }).safeParse(request.query);
@@ -282,7 +311,7 @@ export function mountManagementRoutes(router: Router, secret?: string) {
     }
     const { from, to } = range.data;
     const staff = await Employee.find(await rosterEmployees(actor, access.scope))
-      .select("employeeId name department active").sort({ employeeId: 1 }).lean();
+      .select("employeeId name department active +dateOfBirth").sort({ employeeId: 1 }).lean();
     const ids = new Map(staff.map(person => [String(person._id), person.employeeId]));
     const now = new Date();
     const today = businessDate(now, { start: "00:00", end: "23:59" });
@@ -304,7 +333,7 @@ export function mountManagementRoutes(router: Router, secret?: string) {
         status: record.status, net: totals.net, breaks: totals.breaks });
     }
     response.set("Cache-Control", "private, no-store").json({ data: {
-      asOf: now, rows, people: staff.map(({ employeeId: id, name, department, active }) =>
+      asOf: now, rows, birthdays: upcomingBirthdays(staff, today), people: staff.map(({ employeeId: id, name, department, active }) =>
         ({ id, name, department, active, current: current.has(id), completedToday: completed.has(id) })),
     } });
   });

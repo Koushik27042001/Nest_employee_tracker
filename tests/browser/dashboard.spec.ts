@@ -11,6 +11,7 @@ test("dashboard filters attendance, exports the full selection and opens records
       role: "super-admin", name: "Test Admin", employeeId: "A1",
     } } });
     if (url.pathname.endsWith("/management/dashboard")) return route.fulfill({ json: { data: {
+      birthdays: [{ employeeId: "EMP0", name: "Person 0", department: "Finance", date, daysUntil: 0 }],
       asOf: now, people: Array.from({ length: 21 }, (_, i) => ({
         id: "EMP" + i, name: "Person " + i, active: i !== 20, department: i ? "Sales" : "Finance",
         current: i === 1, completedToday: i === 0,
@@ -28,6 +29,7 @@ test("dashboard filters attendance, exports the full selection and opens records
   await expect(dash.getByText("50%")).toBeVisible();
   await expect(dash.getByText("Recorded working time 3.0 hours")).toBeVisible();
   await expect(dash.getByText(/visit|review/i)).toHaveCount(0);
+  await expect(dash.getByRole("region", { name: "Upcoming birthdays" })).toContainText("Person 0");
   await dash.getByText("Kanban board").click();
   const board = dash.getByRole("region", { name: "Attendance Kanban" });
   await expect(board.getByRole("region", { name: "Working" })).toContainText("EMP1 ");

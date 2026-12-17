@@ -4,7 +4,8 @@ import "./dashboard.css";
 
 type Person = { id: string; name: string; department: string; active: boolean; current: boolean; completedToday: boolean };
 type Entry = { id: string; date: string; start: string; end?: string; net: number; breaks: number; status: string };
-type Report = { people: Person[]; rows: Entry[]; asOf: string };
+type Birthday = { employeeId: string; name: string; department: string; date: string; daysUntil: number };
+type Report = { birthdays?: Birthday[]; people: Person[]; rows: Entry[]; asOf: string };
 const india = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
 const stamp = (date?: string) => date ? india.format(new Date(date)) : "";
 const hours = (ms: number) => (ms / 3600000).toFixed(1);
@@ -115,6 +116,23 @@ function AttendanceBoard({ people, rows, asOf }: { people: Person[]; rows: Entry
   </section>;
 }
 
+function BirthdayList({ birthdays }: { birthdays: Birthday[] }) {
+  return <section className="panel dash-birthdays" aria-labelledby="birthday-title">
+    <div className="dash-tools">
+      <h2 id="birthday-title">Upcoming birthdays</h2>
+      <span>Today and the next 10 days &middot; IST</span>
+    </div>
+    {!birthdays.length ? <p className="muted">No upcoming birthdays recorded for this period.</p> :
+      <ul>{birthdays.map(person => <li key={person.employeeId}>
+        <time dateTime={person.date}>{new Date(person.date).toLocaleDateString("en-GB", {
+          day: "numeric", month: "short", timeZone: "UTC",
+        })}</time>
+        <div><strong>{person.name}</strong><small>{person.employeeId} &middot; {person.department}</small></div>
+        <b>{person.daysUntil === 0 ? "Today" : person.daysUntil === 1 ? "Tomorrow" : "In " + person.daysUntil + " days"}</b>
+      </li>)}</ul>}
+  </section>;
+}
+
 export function Dashboard() {
   const today = iso(new Date(Date.now() + 330 * 60000));
   const [rangeStart, setFrom] = useState(today.slice(0, 8) + "01");
@@ -168,6 +186,7 @@ export function Dashboard() {
   const percentage = 100 * total.completed / (total.count || 1);
   function toggle() { setView(view === "summary" ? "records" : "summary"); setPage(0); }
   return <div className="dash">
+    {view === "summary" && data?.birthdays && <BirthdayList birthdays={data.birthdays} />}
     <div className="dash-tools">
       <button className="primary" onClick={toggle}>{view === "summary" ? "Attendance records" : "Back to dashboard"}</button>
       {!board && <button className="secondary" onClick={() => {
