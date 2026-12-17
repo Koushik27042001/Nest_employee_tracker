@@ -1,3 +1,4 @@
+import { Christmas } from "./christmas";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { api, ApiError, message } from "./api";
@@ -523,6 +524,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
         <button className="ghost" disabled={busy} onClick={() => void submit("/auth/logout", {}, "POST", "", undefined, onLogout)}>Sign out</button>
       </header>
       <main className="main">
+        {(page === pages[0] || page === "Dashboard") && <Christmas />}
         <div className="page-title"><h1>{page}</h1></div>
         {error && <p className="error" role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}

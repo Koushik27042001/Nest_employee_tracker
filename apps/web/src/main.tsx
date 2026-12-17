@@ -1,3 +1,4 @@
+import { Christmas } from "./christmas";
 import { StrictMode, useEffect, useState, useRef, useCallback } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -100,7 +101,7 @@ function SignIn({ onLogin, sessionError, retry }: { sessionError: string; retry:
     }
   }
   return <main className="login">
-    <LoginIllustrations />
+    <Christmas><LoginIllustrations /></Christmas>
     <section className="login-panel" aria-labelledby="login-title">
 
       <div className="login-content">
@@ -456,6 +457,7 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
         <button className="ghost" disabled={busy} onClick={() => requestSignOut()}>Sign out</button>
       </header>
       <main className="main">
+        {page === "Overview" && <Christmas />}
         {page === "Overview" ? <section className="employee-welcome">
           <div className="employee-welcome-copy">
             <p className="employee-welcome-date">{formatDate.format(now)} <span>·</span> TODAY</p>

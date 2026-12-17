@@ -1,0 +1,104 @@
+.christmas {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  color: #fff;
+  background: radial-gradient(ellipse at 80% 85%, #176781, transparent 54%),
+    linear-gradient(115deg, #082738, #0e3a53 60%, #06172d);
+  border-radius: 1rem;
+  box-shadow: inset 0 0 0 1px #bcefff25;
+  min-height: 10.5rem;
+  padding: 1.35rem 42% 1.35rem clamp(1rem,3vw,2.5rem);
+}
+.main > .christmas + .page-title { margin-top: 1.25rem; }
+.christmas-scene, .christmas-snow { position: absolute; pointer-events: none; inset: 0; z-index: -1; }
+.christmas-scene {
+  background: url("./christmas.svg") center bottom / min(17.2rem, 100%) auto no-repeat;
+  left: 52%;
+  mask-size: min(17.2rem, 100%) 100%;
+  mask-position: center;
+  mask-repeat: no-repeat;
+  mask-image: linear-gradient(to right, transparent, #000 21%, #000 79%, transparent);
+}
+.christmas-message > span {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  text-transform: uppercase;
+  font: 700 .7rem/1.2 system-ui, sans-serif;
+  letter-spacing: .19em;
+  color: #ffdc95;
+}
+.christmas-message > span::before, .christmas-message > span::after {
+  content: "";
+  height: 1px;
+  width: 2rem;
+  background: #ffdc9588;
+}
+.christmas-message strong { display: block; margin: .42rem 0; color: #fff5da; font: italic bold clamp(1.8rem,3vw,2.9rem)/1.08 Georgia, serif; letter-spacing: -.035em; }
+.christmas .christmas-message p { margin: 0; font: 400 .94rem/1.5 system-ui, sans-serif; color: #daedf6; }
+.christmas-toggle {
+  position: absolute;
+  right: .65rem;
+  top: .65rem;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  background: #06182aaa;
+  border: 1px solid #ffffff52;
+  color: white;
+}
+.christmas-toggle:hover { background: #145068; }
+.christmas-toggle:focus-visible { outline: 2px solid #ffe19e; outline-offset: 2px; }
+.christmas-toggle svg { width: .83rem; fill: currentColor; }
+.christmas-snow { mask-image: linear-gradient(90deg, #0003 35%, #000 67%); }
+.christmas-snow i {
+  position: absolute;
+  top: -8px;
+  height: calc(100% + 16px);
+  animation: nest-snowfall linear infinite;
+}
+.christmas-snow i::before { content: ""; display: block; width: 100%; aspect-ratio: 1; background: white; border-radius: 50%; }
+.christmas-snow[data-paused="true"] i { animation-play-state: paused; }
+@keyframes nest-snowfall {
+  0% { transform: translate(0,0); }
+  33% { transform: translate(13px,33%); }
+  65% { transform: translate(-6px,65%); }
+  100% { transform: translate(10px,100%); }
+}
+@media (min-width: 48.01rem) {
+  .christmas-hero {
+    display: block;
+    min-height: 0;
+    padding: 0 0 61%;
+    border-radius: 1.7rem;
+    text-align: center;
+    background: radial-gradient(ellipse at 50% 80%, #207d89, #0b3954 50%, #081b32);
+  }
+  .christmas-hero .christmas-message { padding: clamp(2.5rem,4vw,4rem) 1rem .4rem; }
+  .christmas-hero .christmas-message > span { justify-content: center; }
+  .christmas-hero .christmas-message strong { font-size: clamp(2rem,4.4vw,4.2rem); margin: .8rem 0; }
+  .christmas-hero .christmas-scene { left: 0; background-size: 100% auto; mask-image: none; }
+  .christmas-hero .christmas-snow { mask-image: linear-gradient(#0004 26%,#000 60%); }
+  .christmas-hero .christmas-toggle { top: 1rem; right: 1rem; }
+}
+@media (max-width: 48rem) {
+  .christmas-hero { margin-bottom: .85rem; }
+  .christmas { min-height: 8.5rem; padding: 1rem 42% 1rem 1rem; }
+  .christmas-message strong { font-size: clamp(1.55rem,6.7vw,2rem); }
+  .christmas-message > span { font-size: .62rem; letter-spacing: .13em; }
+  .christmas-message > span::before, .christmas-message > span::after { display: none; }
+  .christmas .christmas-message p { font-size: .78rem; }
+  .christmas .christmas-scene { mask-size: min(100%, 65vw, 16rem) 100%; }
+  .christmas-scene { left: 54%; background-size: auto min(100%, 40vw); mask-size: 100% 100%; mask-image: linear-gradient(90deg,transparent,#000 22%); }
+  .christmas-toggle { top: auto; bottom: .35rem; right: .35rem; background: #09243d; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .christmas-snow, .christmas-toggle { display: none; }
+}
+@media print { .christmas { display: none; } }
