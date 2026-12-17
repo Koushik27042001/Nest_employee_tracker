@@ -10,7 +10,7 @@ test("employee restores attendance and manages a private profile", async ({ page
     await page.getByLabel("Employee ID or official email").fill(email!);
     await page.getByLabel("Password", { exact: true }).fill(password!);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(page.getByRole("heading", { name: /^Welcome,/u })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^Welcome back,/u })).toBeVisible();
   }
 
   await page.goto("/");
@@ -37,7 +37,7 @@ test("employee restores attendance and manages a private profile", async ({ page
   await page.getByRole("button", { name: "My breaks" }).click();
   await expect(page.getByRole("cell", { name: "Tea Break" })).toBeVisible();
 
-  await page.getByRole("button", { name: "My profile" }).click();
+  await page.getByRole("button", { name: "My profile", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Employment details" })).toBeVisible();
   const csrf = (await (await page.request.get("/api/v1/auth/csrf-token")).json()).data.token;
   const writeHeaders = { Origin: new URL(page.url()).origin, "X-CSRF-Token": csrf };
@@ -66,7 +66,7 @@ test("employee restores attendance and manages a private profile", async ({ page
   expect((await request.get(photoPath!)).status()).toBe(401);
 
   await page.reload();
-  await page.getByRole("button", { name: "My profile" }).click();
+  await page.getByRole("button", { name: "My profile", exact: true }).click();
   await expect(page.getByLabel("Personal email")).toHaveValue("personal@example.com");
   await expect(page.getByLabel("Contact name")).toHaveValue("Test Contact");
   await expect(page.getByRole("button", { name: "Remove photo" })).toBeVisible();
