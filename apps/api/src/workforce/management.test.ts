@@ -426,7 +426,12 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
         checkedOutAt: "$record.checkedOutAt",
         breaks: { $ifNull: ["$record.breaks", []] },
       });
-      expect(leaders).toHaveBeenCalledWith(expect.objectContaining({ workforceRole: "team-leader", reportingManager: "TL001" }));
+      expect(leaders).toHaveBeenCalledWith(expect.objectContaining({
+        workforceRole: "team-leader", $or: expect.arrayContaining([
+          { reportingManager: "TL001" },
+          { department: "Operations", team: "Support" },
+        ]),
+      }));
     } finally {
       leaders.mockRestore();
       agentRoles.mockRestore();
@@ -525,6 +530,48 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
       tickets.mockRestore();
       activity.mockRestore();
       keys.mockRestore();
+    }
+  });
+
+  it("allows an RM to open agent details through an assigned Team Leader", async () => {
+    const rm = appFor("employee", "rm");
+    const target = new Employee({
+      employeeId: "NEST-AGT-0099", dateOfBirth: "1992-06-03", name: "Remote Team Agent",
+      email: "agent@example.org", department: "Customer Care", team: "Survey",
+      workforceRole: "calling-agent", reportingManager: "LEAD1",
+      shift: { name: "Day", start: "09:00", end: "18:00" },
+    });
+    const leaders = vi.spyOn(Employee, "find").mockReturnValue({
+      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([{ employeeId: "LEAD1" }]),
+    } as never);
+    const roles = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue([] as never);
+    const findOne = vi.spyOn(Employee, "findOne").mockReturnValue({
+      select: vi.fn().mockResolvedValue(target),
+    } as never);
+    const attendanceQuery = {
+      sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([]),
+    };
+    const attendance = vi.spyOn(Attendance, "find").mockReturnValue(attendanceQuery as never);
+    const audit = vi.spyOn(AuditLog, "create").mockResolvedValue([] as never);
+    try {
+      const { body } = await request(rm).get("/employees/NEST-AGT-0099/details").expect(200);
+      expect(findOne.mock.calls[0]?.[0]).toMatchObject({
+        employeeId: "NEST-AGT-0099", workforceRole: { $in: ["calling-agent", null] },
+        $or: expect.arrayContaining([
+          { reportingManager: "TL001" },
+          { reportingManager: { $in: ["LEAD1"] } },
+        ]),
+      });
+      expect(body.data.employee.name).toBe("Remote Team Agent");
+      expect(body.data.sections).toEqual({ attendance: true, payroll: false, tickets: false, activity: false });
+      expect(attendance).toHaveBeenCalledWith({ employee: target._id });
+    } finally {
+      leaders.mockRestore();
+      roles.mockRestore();
+      findOne.mockRestore();
+      attendance.mockRestore();
+      audit.mockRestore();
     }
   });
 
@@ -743,7 +790,11 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
         workforceRole: { $in: ["calling-agent", "custom-agent", null] },
       });
       expect(leaders).toHaveBeenCalledWith({
-        archived: { $ne: true }, active: true, role: "employee", workforceRole: "team-leader", reportingManager: "RM1",
+        archived: { $ne: true }, active: true, role: "employee", workforceRole: "team-leader",
+        $or: [
+          { reportingManager: "RM1" },
+          { department: "Operations", team: "Support" },
+        ],
       });
     } finally {
       leaders.mockRestore();

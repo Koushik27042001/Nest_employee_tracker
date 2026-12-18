@@ -657,7 +657,8 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
             {roster.asOf && ` · Live status updated ${formatTime.format(new Date(roster.asOf))}`}</p>
             <div className="table-wrap"><table>
               <thead><tr><th>Employee</th><th>Department</th><th>Team</th>{isAgentManager && <th>Shift (IST)</th>}
-                <th>Status</th><th>Check in</th><th>Check out</th><th>Net time</th><th>Break time</th><th>Break activity</th></tr></thead>
+                <th>Status</th><th>Check in</th><th>Check out</th><th>Net time</th><th>Break time</th><th>Break activity</th>
+                {canViewEmployees && <th>Details</th>}</tr></thead>
               <tbody>{roster.employees.map((row) => <tr key={row.employeeId}>
                 <td>{row.name} &middot; {row.employeeId}
                   {isAgentManager && <div className="muted">{row.designation || "Agent"} &middot; {row.email}</div>}
@@ -671,6 +672,11 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
                 <td>{row.breaks?.length ? row.breaks.map((entry, index) =>
                   <div key={`${entry.startedAt}-${index}`}>{entry.category} · {formatTime.format(new Date(entry.startedAt))}
                     {entry.endedAt ? `–${formatTime.format(new Date(entry.endedAt))}` : " · In progress"}</div>) : "—"}</td>
+                {canViewEmployees && <td><button className="secondary" onClick={() => {
+                  setError("");
+                  setSelectedEmployeeId(row.employeeId);
+                  setPage("Employees");
+                }}>View details</button></td>}
               </tr>)}</tbody>
             </table></div>
             {roster.employees.length === 0 && <p className="muted">No employees found for these filters.</p>}

@@ -142,6 +142,21 @@ test("RM workforce roster shows agent attendance and break details", async ({ pa
         }],
       } } });
     }
+    if (url.pathname.endsWith("/employees/AGT1/details")) return route.fulfill({ json: { data: {
+      employee: {
+        employeeId: "AGT1", name: "Test Agent", email: "agent@example.org",
+        department: "Operations", team: "Support", designation: "Calling Agent",
+        role: "employee", roleKey: "calling-agent", roleName: "Calling Agent", status: "Active",
+        shift: { name: "Day", start: "09:00", end: "18:00" },
+        personalEmail: null, mobile: null, emergencyContact: null,
+      },
+      sections: { attendance: true, payroll: false, tickets: false, activity: false },
+      attendance: [{
+        _id: "att-1", businessDate: "2026-12-18", checkedInAt: "2026-12-18T03:30:00.000Z",
+        status: "on-break", totals: { elapsed: 3_600_000, breaks: 300_000, net: 3_300_000 },
+      }],
+      payroll: [], tickets: [], activity: [],
+    } } });
     if (url.pathname.endsWith("/employees")) return route.fulfill({ json: { data: { rows: [], page: 1, total: 0, pageSize: 50 } } });
     return route.fulfill({ json: { data: [] } });
   });
@@ -158,8 +173,12 @@ test("RM workforce roster shows agent attendance and break details", async ({ pa
   await expect(page.getByRole("columnheader", { name: "Net time" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Break time" })).toBeVisible();
   await expect(page.getByText(/Live status updated/u)).toBeVisible();
+  await page.getByRole("button", { name: "View details", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Test Agent · AGT1" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Attendance · latest 31 days" })).toBeVisible();
 
   const before = attendanceRequests;
+  await page.getByRole("button", { name: "Workforce", exact: true }).click();
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect.poll(() => attendanceRequests).toBeGreaterThan(before);
 });

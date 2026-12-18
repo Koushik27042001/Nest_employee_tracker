@@ -174,7 +174,7 @@ export function employeeTextSearch(value: string) {
     .map((field) => ({ [field]: expression })) };
 }
 
-// Team leaders can read attendance for agents in their assigned team only.
+// Team Leaders and RMs can read attendance for agents in their assigned reporting scope.
 export async function rosterEmployees(actor: InstanceType<typeof Employee>, scope: string) {
   if (actor.role === "super-admin") return scopedEmployees(actor, scope);
   if (actor.workforceRole === "team-leader") {
@@ -190,7 +190,10 @@ export async function rosterEmployees(actor: InstanceType<typeof Employee>, scop
       WorkforceRole.distinct("key", { category: "agent" }),
       Employee.find({
         archived: { $ne: true }, active: true, role: "employee", workforceRole: "team-leader",
-        reportingManager: actor.employeeId,
+        $or: [
+          { reportingManager: actor.employeeId },
+          { department: actor.department, team: actor.team },
+        ],
       }).select("employeeId").lean(),
     ]);
     return {
