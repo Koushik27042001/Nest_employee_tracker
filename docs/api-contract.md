@@ -53,7 +53,7 @@ Before check-in, signing out within eight hours of login requires a reason recor
 | POST /api/v1/breaks/start | Accepts a supported `category` and returns 201. |
 | POST /api/v1/breaks/end | Ends the active break. |
 | GET /api/v1/breaks/me | Returns recent attendance records with their break history. |
-| GET /api/v1/management/attendance | Returns a scoped, paginated workforce attendance roster. Supports date, employee ID, name/email search, department, team and status filters; requires `attendance.view`. |
+| GET /api/v1/management/attendance | Returns a scoped, paginated workforce attendance roster with status, check-in/out, break records and elapsed/break/net durations. Supports date, employee ID, name/email search, department, team and status filters; requires `attendance.view`. |
 | GET /api/v1/live/attendance | Returns active attendance records only for employees in the caller's permitted roster. Team Leaders and RMs are limited to their assigned agent reporting scope. |
 | GET /api/v1/management/workforce | Returns a scoped employee roster; requires `employee.view`. |
 | GET /api/v1/employees?page=&search=&department=&team=&status= | Returns a paginated employee directory filtered within the caller's access scope, including a `hasNext` pagination flag; requires `employee.view`. |

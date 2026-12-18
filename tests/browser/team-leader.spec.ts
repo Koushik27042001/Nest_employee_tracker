@@ -118,3 +118,48 @@ test("agent leave is approved by the assigned TL and then the RM", async ({ page
   await expect(page.getByText("Leave request approved.")).toBeVisible();
   expect(status).toBe("approved");
 });
+
+test("RM workforce roster shows agent attendance and break details", async ({ page }) => {
+  let attendanceRequests = 0;
+  await page.route("**/api/v1/**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/auth/session")) return route.fulfill({ json: { data: {
+      name: "Test RM", employeeId: "RM1", role: "employee", roleCategory: "management",
+      roleKey: "rm", scope: "team", permissions: ["employee.view", "attendance.view"],
+      department: "Operations", team: "Support", shift: { name: "Day", start: "09:00", end: "18:00" },
+    } } });
+    if (url.pathname.endsWith("/management/attendance")) {
+      attendanceRequests += 1;
+      return route.fulfill({ json: { data: {
+        date: "2026-12-18", asOf: "2026-12-18T04:30:00.000Z", hasNext: false,
+        employees: [{
+          employeeId: "AGT1", name: "Test Agent", email: "agent@example.org",
+          designation: "Calling Agent", department: "Operations", team: "Support", active: true,
+          attendanceStatus: "on-break", checkedInAt: "2026-12-18T03:30:00.000Z",
+          checkedOutAt: null, shift: { name: "Day", start: "09:00", end: "18:00" },
+          totals: { elapsed: 3_600_000, breaks: 300_000, net: 3_300_000 },
+          breaks: [{ category: "Tea Break", startedAt: "2026-12-18T04:25:00.000Z", endedAt: null }],
+        }],
+      } } });
+    }
+    if (url.pathname.endsWith("/employees")) return route.fulfill({ json: { data: { rows: [], page: 1, total: 0, pageSize: 50 } } });
+    return route.fulfill({ json: { data: [] } });
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Workforce", exact: true }).click();
+  const agentRow = page.getByRole("row").filter({ hasText: "AGT1" });
+  await expect(agentRow).toContainText("On break");
+  await expect(agentRow).toContainText("9:00");
+  await expect(agentRow).toContainText("0h 55m");
+  await expect(agentRow).toContainText("0h 5m");
+  await expect(agentRow).toContainText("Tea Break");
+  await expect(agentRow).toContainText("In progress");
+  await expect(page.getByRole("columnheader", { name: "Net time" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Break time" })).toBeVisible();
+  await expect(page.getByText(/Live status updated/u)).toBeVisible();
+
+  const before = attendanceRequests;
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect.poll(() => attendanceRequests).toBeGreaterThan(before);
+});

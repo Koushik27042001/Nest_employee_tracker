@@ -386,6 +386,54 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     }
   });
 
+  it("returns RM agent check-in, checkout, break activity, and working totals", async () => {
+    const rm = appFor("employee", "rm");
+    const breakStartedAt = new Date(Date.now() - 20_000);
+    const checkedInAt = new Date(Date.now() - 60_000);
+    const leaders = vi.spyOn(Employee, "find").mockReturnValue({
+      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([{ employeeId: "TL1" }]),
+    } as never);
+    const agentRoles = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue([] as never);
+    const agentAttendance = vi.spyOn(Employee, "aggregate").mockResolvedValue([{
+      employeeId: "AGT1", name: "Test Agent", email: "agent@example.org",
+      department: "Operations", team: "Support", active: true, shift: account.shift,
+      attendanceStatus: "on-break", checkedInAt, checkedOutAt: null,
+      breaks: [{ category: "Tea Break", startedAt: breakStartedAt, endedAt: null }],
+    }] as never);
+    try {
+      const { body } = await request(rm).get("/management/attendance").expect(200);
+      expect(body.data.asOf).toBeTruthy();
+      expect(body.data.employees[0]).toMatchObject({
+        employeeId: "AGT1", attendanceStatus: "on-break",
+        breaks: [{ category: "Tea Break", startedAt: breakStartedAt.toISOString(), endedAt: null }],
+      });
+      expect(body.data.employees[0].totals).toMatchObject({
+        breaks: expect.any(Number), elapsed: expect.any(Number), net: expect.any(Number),
+      });
+      expect(body.data.employees[0].totals.elapsed).toBeGreaterThan(50_000);
+      expect(body.data.employees[0].totals.breaks).toBeGreaterThan(15_000);
+      expect(agentAttendance.mock.calls[0]?.[0]?.[0]).toMatchObject({
+        $match: { $and: [expect.objectContaining({
+          workforceRole: { $in: ["calling-agent", null] },
+          $or: expect.arrayContaining([
+            { reportingManager: "TL001" }, { reportingManager: { $in: ["TL1"] } },
+          ]),
+        })] },
+      });
+      const projection = agentAttendance.mock.calls[0]?.[0]?.[8];
+      expect(projection && "$project" in projection ? projection.$project : undefined).toMatchObject({
+        email: 1, shift: 1, checkedInAt: "$record.checkedInAt",
+        checkedOutAt: "$record.checkedOutAt",
+        breaks: { $ifNull: ["$record.breaks", []] },
+      });
+      expect(leaders).toHaveBeenCalledWith(expect.objectContaining({ workforceRole: "team-leader", reportingManager: "TL001" }));
+    } finally {
+      leaders.mockRestore();
+      agentRoles.mockRestore();
+      agentAttendance.mockRestore();
+    }
+  });
+
   it("searches the employee directory within the team leader's scope", async () => {
     const tl = appFor("employee", "team-leader");
     const keys = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue([] as never);

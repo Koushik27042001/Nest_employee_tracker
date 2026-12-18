@@ -431,6 +431,7 @@ export function mountManagementRoutes(router: Router, secret?: string) {
     const rows = await Employee.aggregate<{
       employeeId: string; name: string; department: string; team: string; active: boolean;
       workforceRole?: string; attendanceStatus: string; checkedInAt?: Date; checkedOutAt?: Date;
+      breaks?: { category: string; startedAt: Date; endedAt?: Date | null }[];
     }>([
       { $match: match },
       { $lookup: {
@@ -454,12 +455,25 @@ export function mountManagementRoutes(router: Router, secret?: string) {
         ...(actor.workforceRole === "team-leader" || actor.workforceRole === "rm"
           ? { email: 1, shift: 1, designation: 1 } : {}),
         checkedInAt: "$record.checkedInAt", checkedOutAt: "$record.checkedOutAt",
+        breaks: { $ifNull: ["$record.breaks", []] },
       } },
     ]);
+    const asOf = new Date();
     response.json({ data: {
       date,
+      asOf,
       hasNext: rows.length > 50,
-      employees: rows.slice(0, 50),
+      employees: rows.slice(0, 50).map(row => ({
+        ...row,
+        breaks: row.breaks ?? [],
+        ...(row.checkedInAt ? {
+          totals: attendanceTotals({
+            checkedInAt: row.checkedInAt,
+            checkedOutAt: row.checkedOutAt,
+            breaks: row.breaks ?? [],
+          }, asOf),
+        } : {}),
+      })),
     } });
   });
 

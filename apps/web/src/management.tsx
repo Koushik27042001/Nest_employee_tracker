@@ -54,12 +54,15 @@ type EmployeeDetails = {
 };
 type AttendanceRoster = {
   date: string;
+  asOf?: string;
   hasNext: boolean;
   employees: {
     employeeId: string; name: string; department: string; team: string; active: boolean;
     workforceRole?: string; attendanceStatus: "working" | "on-break" | "checked-out" | "not-checked-in";
     checkedInAt?: string; checkedOutAt?: string;
     email?: string; designation?: string; shift?: Employee["shift"];
+    breaks?: { category: string; startedAt: string; endedAt?: string | null }[];
+    totals?: { elapsed: number; breaks: number; net: number };
   }[];
 };
 const scopes: Record<string, string> = {
@@ -395,7 +398,6 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       if (appliedTeam) query.set("team", appliedTeam);
       if (appliedEmployeeId) query.set("employeeId", appliedEmployeeId);
       if (appliedAttendanceSearch) query.set("search", appliedAttendanceSearch);
-      setRoster(null);
       void api<AttendanceRoster>(`/management/attendance?${query.toString()}`).then((data) => {
         if (active) setRoster(data);
       }).catch(fail);
@@ -419,6 +421,12 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
   }, [page, isSuperAdmin, isTL, canProvision, canManageRoles, appliedDate, appliedStatus, appliedDepartment, appliedTeam, appliedEmployeeId, rosterPage,
     employeePage, appliedSearch, appliedDirectoryDepartment, appliedDirectoryTeam, appliedDirectoryStatus, selectedEmployeeId,
     appliedAttendanceSearch, revision, onLogout]);
+
+  useEffect(() => {
+    if (page !== "Workforce" || !isAgentManager || appliedDate !== today()) return;
+    const timer = window.setInterval(() => setRevision(value => value + 1), 30000);
+    return () => window.clearInterval(timer);
+  }, [page, isAgentManager, appliedDate]);
 
   useEffect(() => {
     if (page !== "Employees" && (page !== "Employee accounts" || isTL)) {
@@ -645,9 +653,11 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
               setAppliedAttendanceSearch(filterAttendanceSearch.trim());
             }}>Apply filters</button>
           </div>
-          {roster && <><p className="muted">Attendance for {roster.date} · times shown in Asia/Kolkata</p>
+          {roster && <><p className="muted">Attendance for {roster.date} · times shown in Asia/Kolkata
+            {roster.asOf && ` · Live status updated ${formatTime.format(new Date(roster.asOf))}`}</p>
             <div className="table-wrap"><table>
-              <thead><tr><th>Employee</th><th>Department</th><th>Team</th>{isAgentManager && <th>Shift (IST)</th>}<th>Status</th><th>Check in</th><th>Check out</th></tr></thead>
+              <thead><tr><th>Employee</th><th>Department</th><th>Team</th>{isAgentManager && <th>Shift (IST)</th>}
+                <th>Status</th><th>Check in</th><th>Check out</th><th>Net time</th><th>Break time</th><th>Break activity</th></tr></thead>
               <tbody>{roster.employees.map((row) => <tr key={row.employeeId}>
                 <td>{row.name} &middot; {row.employeeId}
                   {isAgentManager && <div className="muted">{row.designation || "Agent"} &middot; {row.email}</div>}
@@ -656,6 +666,11 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
                 <td>{!row.active ? "Inactive" : attendanceLabels[row.attendanceStatus]}</td>
                 <td>{row.checkedInAt ? formatTime.format(new Date(row.checkedInAt)) : "—"}</td>
                 <td>{row.checkedOutAt ? formatTime.format(new Date(row.checkedOutAt)) : "—"}</td>
+                <td>{row.totals ? formatDuration(row.totals.net) : "—"}</td>
+                <td>{row.totals ? formatDuration(row.totals.breaks) : "—"}</td>
+                <td>{row.breaks?.length ? row.breaks.map((entry, index) =>
+                  <div key={`${entry.startedAt}-${index}`}>{entry.category} · {formatTime.format(new Date(entry.startedAt))}
+                    {entry.endedAt ? `–${formatTime.format(new Date(entry.endedAt))}` : " · In progress"}</div>) : "—"}</td>
               </tr>)}</tbody>
             </table></div>
             {roster.employees.length === 0 && <p className="muted">No employees found for these filters.</p>}

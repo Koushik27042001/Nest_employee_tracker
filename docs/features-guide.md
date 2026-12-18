@@ -108,7 +108,7 @@ The management dashboard navigation is assembled from the signed-in user's permi
 
 - Authorized managers can view a read-only roster for a selected business date.
 - Filters include attendance status, department, team, employee ID, and employee search; roster results are paginated.
-- Team Leaders see their assigned agents; RMs see agents in their team and agents reporting through their assigned Team Leaders. Both can see agent shifts and working status. Other managers see only the rows allowed by their scope.
+- Team Leaders see their assigned agents; RMs see agents in their team and agents reporting through their assigned Team Leaders. Both can see shifts, current status, check-in/out, net time, break duration, and break activity. Today's roster refreshes automatically every 30 seconds; managers can also refresh manually. Other managers see only the rows allowed by their scope.
 - The employee's own attendance check-in/out controls are separate from the management roster.
 
 ### Employee accounts
