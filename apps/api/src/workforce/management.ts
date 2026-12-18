@@ -189,7 +189,7 @@ export async function rosterEmployees(actor: InstanceType<typeof Employee>, scop
     const [agents, leaders] = await Promise.all([
       WorkforceRole.distinct("key", { category: "agent" }),
       Employee.find({
-        archived: { $ne: true }, active: true, role: "employee", workforceRole: "team-leader",
+        role: "employee", workforceRole: "team-leader",
         $or: [
           { reportingManager: actor.employeeId },
           { department: actor.department, team: actor.team },

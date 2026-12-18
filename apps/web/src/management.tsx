@@ -829,6 +829,9 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
               </tr>)}</tbody>
             </table></div>
             {roster.employees.length === 0 && <p className="muted">No employees found for these filters.</p>}
+            {isRM && roster.employees.length === 0 && <p className="muted">
+              Check that agents are assigned to this RM or to a Team Leader assigned to this RM, and that the filters match.
+            </p>}
             <div className="actions">
               <button className="secondary" disabled={rosterPage === 1} onClick={() => setRosterPage(rosterPage - 1)}>Previous</button>
               <button className="secondary" disabled={!roster.hasNext} onClick={() => setRosterPage(rosterPage + 1)}>Next</button>

@@ -549,7 +549,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     }
   });
 
-  it("allows an RM to open agent details through an assigned Team Leader", async () => {
+  it("allows an RM to open agent details through an inactive assigned Team Leader", async () => {
     const rm = appFor("employee", "rm");
     const target = new Employee({
       employeeId: "NEST-AGT-0099", dateOfBirth: "1992-06-03", name: "Remote Team Agent",
@@ -558,7 +558,9 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
       shift: { name: "Day", start: "09:00", end: "18:00" },
     });
     const leaders = vi.spyOn(Employee, "find").mockReturnValue({
-      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([{ employeeId: "LEAD1" }]),
+      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([
+        { employeeId: "LEAD1", active: false, archived: true },
+      ]),
     } as never);
     const roles = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue([] as never);
     const findOne = vi.spyOn(Employee, "findOne").mockReturnValue({
@@ -572,6 +574,13 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     const audit = vi.spyOn(AuditLog, "create").mockResolvedValue([] as never);
     try {
       const { body } = await request(rm).get("/employees/NEST-AGT-0099/details").expect(200);
+      expect(leaders).toHaveBeenCalledWith({
+        role: "employee", workforceRole: "team-leader",
+        $or: [
+          { reportingManager: "TL001" },
+          { department: "Operations", team: "Support" },
+        ],
+      });
       expect(findOne.mock.calls[0]?.[0]).toMatchObject({
         employeeId: "NEST-AGT-0099", workforceRole: { $in: ["calling-agent", null] },
         $or: expect.arrayContaining([
@@ -788,10 +797,10 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     }
   });
 
-  it("limits the RM roster to their agents and Team Leaders' reporting agents", async () => {
+  it("limits the RM roster to agents reporting through assigned Team Leaders regardless of the leader account status", async () => {
     const rm = new Employee({ employeeId: "RM1", department: "Operations", team: "Support", workforceRole: "rm" });
     const leaders = vi.spyOn(Employee, "find").mockReturnValue({
-      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([{ employeeId: "TL1" }]),
+      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([{ employeeId: "TL1", active: false, archived: true }]),
     } as never);
     const agentRoles = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue(["custom-agent"] as never);
     try {
@@ -806,7 +815,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
         workforceRole: { $in: ["calling-agent", "custom-agent", null] },
       });
       expect(leaders).toHaveBeenCalledWith({
-        archived: { $ne: true }, active: true, role: "employee", workforceRole: "team-leader",
+        role: "employee", workforceRole: "team-leader",
         $or: [
           { reportingManager: "RM1" },
           { department: "Operations", team: "Support" },
