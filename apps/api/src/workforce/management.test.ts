@@ -164,16 +164,15 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     }
   });
 
-  it("restricts the dashboard to account creators and validates the range", async () => {
+  it("restricts the dashboard to attendance viewers and validates the range", async () => {
     const path = "/management/dashboard?from=2026-01-01&to=2026-01-31";
-    await request(appFor("employee")).get(path).expect(403);
-    await request(appFor("employee", "floor-admin")).get(path).expect(403);
+    await request(appFor("employee", "tech")).get(path).expect(403);
     await request(appFor("super-admin")).get("/management/dashboard?from=2026-02-30&to=2026-03-01").expect(400);
     await request(appFor("super-admin")).get("/management/dashboard?from=2024-01-01&to=2026-03-01").expect(400);
   });
 
-  it.each(["super-admin", "hr", "team-leader"])("scopes dashboard rows for %s and subtracts breaks", async role => {
-    const person = new Employee({ employeeId: "EMP1", name: "Test", department: account.department });
+  it.each(["super-admin", "hr", "floor-admin", "team-leader", "rm"])("scopes dashboard rows for %s and subtracts breaks", async role => {
+    const person = new Employee({ employeeId: "EMP1", name: "Test", department: account.department, team: account.team });
     const query = (rows: unknown[]) => ({
       select: vi.fn().mockReturnThis(), sort: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue(rows),
     });
@@ -188,11 +187,28 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     try {
       const app = appFor(role === "super-admin" ? role : "employee", role);
       const { body } = await request(app).get("/management/dashboard?from=2026-01-01&to=2026-01-31").expect(200);
-      expect(people).toHaveBeenCalledWith(role === "team-leader" ? expect.objectContaining({
-        team: account.team, $or: [{ department: account.department }, { reportingManager: "TL001" }], workforceRole: { $in: ["calling-agent", null] },
-      }) : { archived: { $ne: true }, role: { $ne: "super-admin" } });
+      if (role === "team-leader") {
+        expect(people).toHaveBeenCalledWith(expect.objectContaining({
+          team: account.team, $or: [{ department: account.department }, { reportingManager: "TL001" }],
+          workforceRole: { $in: ["calling-agent", null] },
+        }));
+      } else if (role === "rm") {
+        expect(people.mock.calls[1][0]).toEqual(expect.objectContaining({
+          role: "employee", workforceRole: { $in: ["calling-agent", null] },
+          $or: [
+            { department: account.department, team: account.team },
+            { reportingManager: "TL001" },
+            { reportingManager: { $in: ["EMP1"] } },
+          ],
+        }));
+      } else {
+        expect(people).toHaveBeenCalledWith(role === "floor-admin"
+          ? { archived: { $ne: true }, role: { $ne: "super-admin" }, department: account.department, team: account.team }
+          : { archived: { $ne: true }, role: { $ne: "super-admin" } });
+      }
       expect(records).toHaveBeenCalledWith(expect.objectContaining({ employee: { $in: [person._id] } }));
       expect(body.data.rows).toEqual([expect.objectContaining({ id: "EMP1", net: 27000000, breaks: 1800000 })]);
+      expect(body.data.people[0]).toMatchObject({ id: "EMP1", team: account.team });
       expect(body.data.people[0].current).toBe(true);
     } finally {
       agents.mockRestore();

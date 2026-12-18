@@ -327,19 +327,16 @@ export function mountManagementRoutes(router: Router, secret?: string) {
     await AuditLog.create({ actorId: actor.employeeId, action: "employee.date-of-birth.update", resourceType: "employee", resourceId: employeeId });
     response.sendStatus(204);
   });
-  router.get("/management/dashboard", requirePermission("employee.create"), async (request, response) => {
+  router.get("/management/dashboard", requirePermission("attendance.view"), async (request, response) => {
     const actor: InstanceType<typeof Employee> = response.locals.employee;
     const access: WorkforceAccess = response.locals.workforceAccess;
-    if (!canProvisionAccounts(actor, access)) {
-      return response.status(403).json({ error: { code: "FORBIDDEN", message: "Employee account creation access required." } });
-    }
     const range = z.object({ from: z.iso.date(), to: z.iso.date() }).safeParse(request.query);
     if (!range.success || range.data.from > range.data.to || Date.parse(range.data.to) - Date.parse(range.data.from) > 365 * 86400000) {
       return response.status(400).json({ error: { code: "INVALID_RANGE", message: "Select a date range of up to 366 days." } });
     }
     const { from, to } = range.data;
     const staff = await Employee.find(await rosterEmployees(actor, access.scope))
-      .select("employeeId name department active workforceRole +dateOfBirth").sort({ employeeId: 1 }).lean();
+      .select("employeeId name department team active workforceRole +dateOfBirth").sort({ employeeId: 1 }).lean();
     const categories = new Map<string, "agent" | "management">(templates.map(role => [role.key, role.category]));
     const customKeys = [...new Set(staff.map(person => person.workforceRole || "calling-agent"))]
       .filter(key => !categories.has(key));
@@ -377,8 +374,8 @@ export function mountManagementRoutes(router: Router, secret?: string) {
     }
     response.set("Cache-Control", "private, no-store").json({ data: {
       asOf: now, rows, birthdays: upcomingBirthdays(staff, today),
-      people: staff.map(({ employeeId: id, name, department, active, workforceRole }) => ({
-        id, name, department, active, category: categories.get(workforceRole || "calling-agent") ?? "unknown",
+      people: staff.map(({ employeeId: id, name, department, team, active, workforceRole }) => ({
+        id, name, department, team, active, category: categories.get(workforceRole || "calling-agent") ?? "unknown",
         current: current.has(id), live: current.get(id), completedToday: completed.has(id),
       })),
     } });

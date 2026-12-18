@@ -3,7 +3,7 @@ import { download, useReport } from "./activity";
 import "./dashboard.css";
 
 type LiveShift = { status: "working" | "on-break"; since: string; checkedInAt: string; breakCategory?: string };
-type Person = { category?: "agent" | "management" | "unknown"; live?: LiveShift; id: string; name: string; department: string; active: boolean; current: boolean; completedToday: boolean };
+type Person = { category?: "agent" | "management" | "unknown"; live?: LiveShift; id: string; name: string; department: string; team: string; active: boolean; current: boolean; completedToday: boolean };
 type Entry = { id: string; date: string; start: string; end?: string; net: number; breaks: number; status: string };
 type Birthday = { employeeId: string; name: string; department: string; date: string; daysUntil: number };
 type Report = { birthdays?: Birthday[]; people: Person[]; rows: Entry[]; asOf: string };
@@ -55,7 +55,7 @@ function Trend({ title, series, work = false }: { title: string; series: Map<str
         {lines.map((label, j) => <circle key={label} cx={x(i)} cy={y(value(s, j))} r={items.length > 60 ? 1 : 3} fill={j ? "#098578" : "#3565c0"} />)}
         {(i === 0 || i === items.length - 1 || (items.length > 2 && i === Math.floor(items.length / 2))) &&
           <text x={x(i)} y="188" textAnchor="middle">{key}</text>}
-        <rect x={x(i) - 228 / Math.max(items.length - 1, 1)} width={456 / Math.max(items.length - 1, 1)} height="168" fill="transparent">
+        <rect tabIndex={0} x={x(i) - 228 / Math.max(items.length - 1, 1)} width={456 / Math.max(items.length - 1, 1)} height="168" fill="transparent">
           <title>{key + " · " + lines.map((label, j) => label + " " + value(s, j).toFixed(work ? 1 : 0)).join(" · ")}</title>
         </rect>
       </g>)}
@@ -149,6 +149,7 @@ export function Dashboard() {
   const [rangeEnd, setTo] = useState(today);
   const [group, setGroup] = useState("Day");
   const [department, setDepartment] = useState("");
+  const [team, setTeam] = useState("");
   const [segment, setSegment] = useState<"all" | "agent" | "management">("all");
   const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
@@ -161,12 +162,14 @@ export function Dashboard() {
   const to = board ? boardDate : rangeEnd;
   const valid = from && to && from <= to && Date.parse(to) - Date.parse(from) <= 365 * day;
   const { data, error, refresh } = useReport<Report>(valid ? `/management/dashboard?from=${from}&to=${to}` : "", 30000);
-  const people = (data?.people ?? []).filter(p => (!department || p.department === department) &&
+  const people = (data?.people ?? []).filter(p => (!department || p.department === department) && (!team || p.team === team) &&
     (p.name + " " + p.id).toLowerCase().includes(search.trim().toLowerCase()));
   const staff = new Map(people.map(p => [p.id, { ...p, ...empty() }]));
   const rows = (data?.rows ?? []).filter(r => staff.has(r.id) && r.date >= from && r.date <= to);
   const departments = new Map<string, Stats>();
   for (const p of people) departments.set(p.department, empty());
+  const teams = new Map<string, Stats>();
+  for (const p of people) teams.set(p.team, empty());
   const series = new Map<string, Stats>();
   if (valid) for (let t = Date.parse(from); t <= Date.parse(to); t += day) {
     series.set(period(iso(new Date(t)), group), empty());
@@ -176,6 +179,7 @@ export function Dashboard() {
     const person = staff.get(row.id)!;
     add(person, row);
     add(departments.get(person.department)!, row);
+    add(teams.get(person.team)!, row);
     add(series.get(period(row.date, group))!, row);
     add(total, row);
   }
@@ -205,6 +209,7 @@ export function Dashboard() {
   });
   const longShifts = data ? rows.filter(row => Date.parse(row.end || data.asOf) - Date.parse(row.start) > day) : [];
   const max = Math.max(1, ...[...departments.values()].map(d => d.count));
+  const maxTeam = Math.max(1, ...[...teams.values()].map(stats => stats.count));
   const percentage = 100 * total.completed / (total.count || 1);
   function toggle() { setView(view === "summary" ? "records" : "summary"); setPage(0); }
   return <div className="dash">
@@ -228,6 +233,11 @@ export function Dashboard() {
       <label>Department<select value={department} onChange={e => setDepartment(e.target.value)}>
         <option value="">All departments</option>
         {[...new Set(data?.people.map(p => p.department))].sort().map(d => <option key={d}>{d}</option>)}
+      </select></label>
+      <label>Team<select value={team} onChange={e => setTeam(e.target.value)}>
+        <option value="">All teams</option>
+        {[...new Set(data?.people.map(p => p.team))].sort().map(value =>
+          <option key={value} value={value}>{value || "Unassigned"}</option>)}
       </select></label>
       <label>Find employee<input placeholder="Name or employee ID" value={search} onChange={e => setSearch(e.target.value)} /></label>
       {view === "summary" && <label>Group by<select value={group} onChange={e => setGroup(e.target.value)}>
@@ -266,6 +276,14 @@ export function Dashboard() {
             <div className="dash-bar"><i style={{ width: d.completed / max * 100 + "%" }} /><i style={{ width: (d.count - d.completed) / max * 100 + "%" }} /></div>
           </div>)}</div>
         </section>
+        <section className="panel"><h2>Attendance by team</h2>
+          <div className="dash-key dept"><span>Completed</span><span>Incomplete</span></div>
+          <div className="dash-bars">{[...teams].map(([name, stats]) => <div key={name}>
+            <div>{name || "Unassigned"} · {stats.completed} completed · {stats.count - stats.completed} incomplete</div>
+            <div className="dash-bar"><i style={{ width: stats.completed / maxTeam * 100 + "%" }} />
+              <i style={{ width: (stats.count - stats.completed) / maxTeam * 100 + "%" }} /></div>
+          </div>)}</div>
+        </section>
       </div>}
       <section className="panel" aria-labelledby="employee-activity-title">
         <h2 id="employee-activity-title">Employee activity</h2>
@@ -288,9 +306,23 @@ export function Dashboard() {
           Live status updates every 30 seconds. Totals use the selected dates.</p>
         <ReportTable headers={summary} rows={activity} page={page} change={setPage} />
       </section>
-      <section className="panel"><h2>Recent attendance records</h2>
-        {entries.slice(0, 5).map(([id, name, , date, start, , , , status]) =>
-          <p className="dash-recent" key={id + date}><strong>{id} · {name}</strong> Check-in {start} IST · {status}</p>)}
+      <section className="panel" aria-labelledby="employee-timeline-title">
+        <h2 id="employee-timeline-title">Employee activity timeline</h2>
+        <p className="muted">Latest attendance activity in the selected date range.</p>
+        {!rows.length ? <p className="muted">No activity for the selected filters.</p> :
+          <ol className="dash-timeline">{[...rows].sort((a, b) => Date.parse(b.end || b.start) - Date.parse(a.end || a.start))
+            .slice(0, 8).map(row => {
+              const person = staff.get(row.id)!;
+              return <li key={row.id + row.date + row.start}>
+                <span className="dash-timeline-dot" aria-hidden="true" />
+                <div><strong>{person.name} · {row.id}</strong>
+                  <p>{person.department} / {person.team || "Unassigned"} · {row.date} · Check-in {stamp(row.start)} IST
+                    {row.end ? ` · Check-out ${stamp(row.end)} IST` : ` · ${liveStatus(person)}`}</p></div>
+                <span className="dash-badge" data-status={row.end ? "Checked out" : row.status === "on-break" ? "On break" : "Working"}>
+                  {row.end ? "Checked out" : row.status === "on-break" ? "On break" : "Working"}
+                </span>
+              </li>;
+            })}</ol>}
         <button className="secondary" onClick={toggle}>View all attendance records</button>
       </section>
     </>}

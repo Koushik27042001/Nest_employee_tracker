@@ -97,6 +97,14 @@ The management dashboard navigation is assembled from the signed-in user's permi
 - Authorized HR/Super Admin viewers can see additional sections such as recent attendance, payslips, support tickets and ticket messages, and account activity. The API omits sections the current viewer is not allowed to see.
 - Employee access is restricted to the viewer's assigned scope. Team Leaders are limited to their assigned team and cannot use the directory to inspect employees outside it.
 
+### Live dashboard and navigation
+
+- Users with attendance-view permission, including Team Leaders and RMs, can open the dashboard. Dashboard data is limited to the same reporting roster used by the attendance view.
+- The dashboard refreshes live attendance and workforce status every 30 seconds. It includes attendance trends, department and team analytics, an employee activity timeline, attendance records, and a Kanban roster.
+- Date, department, team, and employee filters scope dashboard data; employee-type and live-status filters refine the activity table, and chart grouping controls trend granularity. Report tables keep their headers visible while scrolling.
+- Collapse or expand the management sidebar. Use **Ctrl+K** (or **Command+K** on macOS) to open the command palette and navigate to available pages.
+- Employee search in the palette is limited to the viewer's employee scope and is debounced while typing.
+
 ### Reporting manager
 
 - Authorized account creators can select a reporting manager while creating an employee account.

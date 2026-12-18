@@ -225,6 +225,102 @@ function EmployeeDetailsPanel({ details, managers, canUpdate, busy, onSaveReport
   </section>;
 }
 
+function CommandPalette({ pages, canSearchEmployees, onClose, onSelectPage, onSelectEmployee }: {
+  pages: Page[];
+  canSearchEmployees: boolean;
+  onClose: () => void;
+  onSelectPage: (page: Page) => void;
+  onSelectEmployee: (employee: EmployeeRow) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<EmployeeRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const search = query.trim();
+
+  useEffect(() => {
+    input.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (!canSearchEmployees || search.length < 2) {
+      setResults([]);
+      setLoading(false);
+      setError("");
+      return;
+    }
+    setResults([]);
+    setError("");
+    setLoading(true);
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setError("");
+      void api<EmployeeDirectory>(`/employees?page=1&search=${encodeURIComponent(search)}`).then(data => {
+        if (active) setResults(data.rows);
+      }).catch(cause => {
+        if (active) setError(message(cause));
+      }).finally(() => {
+        if (active) setLoading(false);
+      });
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [search, canSearchEmployees]);
+
+  const commands = pages.filter(item => item.toLowerCase().includes(search.toLowerCase()));
+  return <div className="command-backdrop" onMouseDown={event => {
+    if (event.target === event.currentTarget) onClose();
+  }}>
+    <section className="command-palette" role="dialog" aria-modal="true" aria-labelledby="command-title"
+      onKeyDown={event => {
+        if (event.key === "Escape") onClose();
+        if (event.key === "Tab") {
+          const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+            "input:not([disabled]), button:not([disabled])",
+          ));
+          if (event.shiftKey && document.activeElement === focusable[0]) {
+            event.preventDefault();
+            focusable[focusable.length - 1]?.focus();
+          } else if (!event.shiftKey && document.activeElement === focusable[focusable.length - 1]) {
+            event.preventDefault();
+            focusable[0]?.focus();
+          }
+        }
+      }}>
+      <h2 id="command-title">Search and navigate</h2>
+      <label className="command-search">Search pages and employees
+        <input ref={input} type="search" value={query} onChange={event => setQuery(event.target.value)}
+          placeholder="Name, employee ID or page" />
+      </label>
+      <div className="command-results">
+        {!!commands.length && <section aria-label="Pages">
+          <h3>Pages</h3>
+          {commands.map(item => <button key={item} onClick={() => onSelectPage(item)}>{item}</button>)}
+        </section>}
+        {canSearchEmployees && search.length >= 2 && <section aria-label="Employees">
+          <h3>Employees</h3>
+          {loading && <p role="status">Searching employees…</p>}
+          {error && <p className="error" role="alert">{error}</p>}
+          {!loading && !error && results.map(person => <button key={person.employeeId}
+            onClick={() => onSelectEmployee(person)}>
+            <strong>{person.name}</strong><span>{person.employeeId} · {person.department} / {person.team}</span>
+          </button>)}
+          {!loading && !error && !results.length && <p className="muted">No matching employees.</p>}
+        </section>}
+        {!commands.length && (!canSearchEmployees || search.length < 2) &&
+          <p className="muted">Type at least two characters to search employees.</p>}
+        {!commands.length && !canSearchEmployees && search.length >= 2 &&
+          <p className="muted">No matching pages. Employee search is unavailable for your role.</p>}
+      </div>
+      <div className="command-hint"><span>Esc to close</span><span>Employee search waits until typing pauses</span></div>
+      <button className="command-close" aria-label="Close search" onClick={onClose}>Close</button>
+    </section>
+  </div>;
+}
+
 function PermissionMatrix({ groups, selected, onChange }: {
   groups: PermissionGroup[];
   selected: Set<string>;
@@ -305,7 +401,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
     can(employee, "employee.create") && can(employee, "employee.assign"));
   const pages: Page[] = [
     ...(canViewEmployees ? ["Employees" as const] : []),
-    ...(canProvision ? ["Dashboard" as const] : []),
+    ...(canViewWorkforce ? ["Dashboard" as const] : []),
     ...(canViewWorkforce ? ["Workforce" as const] : []),
     ...(canProvision && !isSuperAdmin ? ["Employee accounts" as const] : []),
     ...(isHRTools ? ["Employee activity" as const, "Holiday calendar" as const] : []),
@@ -319,6 +415,8 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
     "My profile",
   ];
   const [page, setPage] = useState<Page>(pages[0]);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [directory, setDirectory] = useState<Directory | null>(null);
   const [rosterPage, setRosterPage] = useState(1);
   const [employeeDirectory, setEmployeeDirectory] = useState<EmployeeDirectory | null>(null);
@@ -360,6 +458,17 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
   const [accountRole, setAccountRole] = useState("");
   const [credentials, setCredentials] = useState<Credentials | null>(null);
   const clearCredentials = useCallback(() => setCredentials(null), []);
+
+  useEffect(() => {
+    function openPalette(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen(true);
+      }
+    }
+    window.addEventListener("keydown", openPalette);
+    return () => window.removeEventListener("keydown", openPalette);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -516,22 +625,62 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
     void submit<Credentials>("/admin/employees", body, "POST", "Employee account created.", form, setCredentials);
   }
 
-  return <div className="workspace">
+  function selectPage(item: Page) {
+    setPage(item);
+    setAccountRole("");
+    if (page !== item) setRoles(null);
+    setError("");
+    setNotice("");
+    if (page !== item) {
+      setCredentials(null);
+      setSelectedEmployeeId("");
+      setEmployeeDetails(null);
+    }
+    setPaletteOpen(false);
+  }
+
+  function selectEmployee(person: EmployeeRow) {
+    setPage("Employees");
+    setEmployeePage(1);
+    setDirectorySearch(person.employeeId);
+    setAppliedSearch(person.employeeId);
+    setAppliedDirectoryDepartment("");
+    setAppliedDirectoryTeam("");
+    setAppliedDirectoryStatus("");
+    setSelectedEmployeeId(person.employeeId);
+    setEmployeeDetails(null);
+    setError("");
+    setNotice("");
+    setPaletteOpen(false);
+  }
+
+  return <div className={`workspace${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     {exit.dialog}
     <aside className="sidebar">
       <div className="brand"><img src={`${import.meta.env.BASE_URL}NEST_India_Logo.svg`} width={1454} height={465} alt="NEST India" /></div>
+      <button className="sidebar-toggle" aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+        onClick={() => setSidebarCollapsed(value => !value)}>
+        <span aria-hidden="true">{sidebarCollapsed ? "+" : "-"}</span>
+        {!sidebarCollapsed && <span>Collapse sidebar</span>}
+      </button>
       <nav aria-label="Management navigation">
-        {!isSuperAdmin && <button disabled={busy} onClick={onPersonal}>My attendance</button>}
+        {!isSuperAdmin && <button disabled={busy} title={sidebarCollapsed ? "My attendance" : undefined}
+          aria-label={sidebarCollapsed ? "My attendance" : undefined} onClick={onPersonal}>
+          {sidebarCollapsed ? "A" : "My attendance"}
+        </button>}
         {pages.map((item) =>
-        <button key={item} className={page === item ? "selected" : ""} aria-current={page === item ? "page" : undefined}
-          disabled={busy}
-          onClick={() => { setPage(item); setAccountRole(""); if (page !== item) setRoles(null); setError(""); setNotice(""); if (page !== item) {
-            setCredentials(null); setSelectedEmployeeId(""); setEmployeeDetails(null);
-          } }}>{item}</button>)}</nav>
+          <button key={item} className={page === item ? "selected" : ""} aria-current={page === item ? "page" : undefined}
+            disabled={busy} title={sidebarCollapsed ? item : undefined}
+            aria-label={sidebarCollapsed ? item : undefined} onClick={() => selectPage(item)}>
+            {sidebarCollapsed ? item.slice(0, 1) : item}
+          </button>)}</nav>
       <div className="sidebar-foot"><div><strong>{employee.name}</strong><small>{employee.roleName ?? "Super Admin"}</small></div></div>
     </aside>
     <div className="content">
       <header className="topbar"><span>{employee.roleName ?? "Super Admin"}</span>
+        <button className="ghost command-open" disabled={busy} onClick={() => setPaletteOpen(true)}>
+          Search <kbd>Ctrl K</kbd>
+        </button>
         <button className="ghost" disabled={busy} onClick={() => void submit("/auth/logout", {}, "POST", "", undefined, onLogout)}>Sign out</button>
       </header>
       <main className="main">
@@ -540,7 +689,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
         {error && <p className="error" role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
         {!isSuperAdmin && page === "Workforce" && <div style={{ marginBottom: "1rem" }}>{attendance}</div>}
-        {page === "Dashboard" && canProvision && <Dashboard />}
+        {page === "Dashboard" && canViewWorkforce && <Dashboard />}
         {page === "Holiday calendar" && isHRTools && <HolidayCalendar editable={!isSuperAdmin && employee.roleKey === "hr"} />}
         {page === "Employee activity" && isHRTools && <ActivityReport />}
         {page === "Payroll" && canUsePayroll && <Payroll employee={employee} />}
@@ -777,6 +926,8 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
           }, "POST", "Password changed. Signing out.", undefined, onLogout)} />}
       </main>
     </div>
+    {paletteOpen && <CommandPalette pages={pages} canSearchEmployees={canViewEmployees} onClose={() => setPaletteOpen(false)}
+      onSelectPage={selectPage} onSelectEmployee={selectEmployee} />}
   </div>;
 }
 

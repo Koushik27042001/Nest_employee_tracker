@@ -45,7 +45,7 @@ test("HR can add a missing birth date and see the birthday on the dashboard", as
     }
     const data = path.endsWith("/auth/session") ? {
       name: "Test HR", employeeId: "HR1", role: "employee", roleCategory: "management",
-      roleKey: "hr", scope: "organization", permissions: ["employee.create", "employee.view", "employee.assign"],
+      roleKey: "hr", scope: "organization", permissions: ["employee.create", "employee.view", "employee.assign", "attendance.view"],
     } : path.endsWith("/employees/reporting-managers") ? []
       : path.endsWith("/auth/csrf-token") ? { token: "test" }
       : path.endsWith("/details") ? { employee: { ...agent, dateOfBirth }, sections: {} }

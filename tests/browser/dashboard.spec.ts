@@ -14,6 +14,7 @@ test("dashboard filters attendance, exports the full selection and opens records
       birthdays: [{ employeeId: "EMP0", name: "Person 0", department: "Finance", date, daysUntil: 0 }],
       asOf: now, people: Array.from({ length: 21 }, (_, i) => ({
         id: "EMP" + i, name: "Person " + i, active: i !== 20, department: i ? "Sales" : "Finance",
+        team: i ? "Support" : "Accounts",
         current: i === 1, completedToday: i === 0,
       })),
       rows: [
@@ -78,8 +79,9 @@ test("segments employee activity and refreshes live breaks without resetting fil
     if (!path.endsWith("/management/dashboard")) return route.abort();
     return route.fulfill({ json: { data: { rows: [], asOf: now, people: [
       { id: "A", name: "Test Agent", department: "Management", category: "agent", active: true, current: true,
+        team: "West",
         live: { status: paused ? "on-break" : "working", checkedInAt: now, since: now, breakCategory: paused ? "Tea Break" : undefined } },
-      { id: "M", name: "Test Lead", department: "Sales", category: "management", active: true, completedToday: true },
+      { id: "M", name: "Test Lead", department: "Sales", team: "East", category: "management", active: true, completedToday: true },
     ] } } });
   });
   await page.goto("/");
@@ -104,4 +106,55 @@ test("segments employee activity and refreshes live breaks without resetting fil
   expect(csv).not.toContain("Test Lead");
   await table.getByLabel("Live status").selectOption("Working");
   await expect(table.getByText("No matching records.")).toBeVisible();
+});
+
+test("RM dashboard, collapsible navigation, and debounced command-palette search", async ({ page }) => {
+  const now = new Date();
+  const date = new Date(now.getTime() + 330 * 60000).toISOString().slice(0, 10);
+  const employee = { employeeId: "AGT1", name: "Agent Smith", email: "agent@example.org", department: "Sales",
+    team: "West", designation: "Support Agent", active: true, shift: { name: "Day", start: "09:00", end: "18:00" } };
+  const searched: string[] = [];
+  await page.route("**/api/v1/**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/auth/session")) return route.fulfill({ json: { data: {
+      name: "Test RM", employeeId: "RM1", role: "employee", roleCategory: "management",
+      roleKey: "rm", scope: "team", permissions: ["employee.view", "attendance.view"],
+      department: "Sales", team: "West",
+    } } });
+    if (url.pathname.endsWith("/management/dashboard")) return route.fulfill({ json: { data: {
+      asOf: now, birthdays: [], people: [{ id: "AGT1", name: "Agent Smith", department: "Sales", team: "West",
+        active: true, current: true, category: "agent", live: { status: "working", checkedInAt: now, since: now } }],
+      rows: [{ id: "AGT1", date, start: now, status: "working", net: 3600000, breaks: 0 }],
+    } } });
+    if (url.pathname.endsWith("/employees/reporting-managers")) return route.fulfill({ json: { data: [] } });
+    if (url.pathname.endsWith("/employees") && url.searchParams.has("search")) {
+      searched.push(url.searchParams.get("search") ?? "");
+      return route.fulfill({ json: { data: { rows: [employee], total: 1, page: 1, pageSize: 50, hasNext: false } } });
+    }
+    if (url.pathname.endsWith("/employees") || url.pathname.endsWith("/details")) {
+      return route.fulfill({ json: { data: url.pathname.endsWith("/details")
+        ? { employee, sections: { attendance: false, payroll: false, tickets: false, activity: false },
+          attendance: [], payroll: [], tickets: [], activity: [] }
+        : { rows: [employee], total: 1, page: 1, pageSize: 50, hasNext: false } } });
+    }
+    return route.abort();
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Dashboard", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Attendance by team" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Employee activity timeline" })).toBeVisible();
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await expect(page.getByRole("button", { name: "Dashboard" })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  const palette = page.getByRole("dialog", { name: "Search and navigate" });
+  const search = palette.getByLabel("Search pages and employees");
+  await search.pressSequentially("Agent", { delay: 30 });
+  expect(searched).toEqual([]);
+  await expect(palette.getByRole("button", { name: /Agent Smith/ })).toBeVisible();
+  await expect.poll(() => searched).toEqual(["Agent"]);
+  await palette.getByRole("button", { name: /Agent Smith/ }).click();
+  await expect(page.getByRole("heading", { name: "Agent Smith · AGT1" })).toBeVisible();
+  await page.getByRole("button", { name: /Search.*Ctrl K/ }).click();
+  await page.keyboard.press("Escape");
+  await expect(palette).toBeHidden();
 });
