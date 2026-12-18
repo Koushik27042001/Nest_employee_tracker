@@ -56,6 +56,19 @@ async function visibleOwners(actor: InstanceType<typeof Employee>, permission: s
   return { $in: [actor._id, ...employees.map(({ _id }) => _id)] };
 }
 
+async function leaveVisibility(actor: InstanceType<typeof Employee>, permission: string) {
+  const access = await workforceAccess(actor);
+  if (actor.role === "super-admin" || (access.permissions.includes(permission) && access.scope === "organization")) return {};
+  if (access.roleKey === "team-leader" && access.permissions.includes(permission)) {
+    return { $or: [{ assignedTeamLeader: actor._id }, { employee: actor._id }] };
+  }
+  if (access.roleKey === "rm" && access.permissions.includes(permission)) {
+    return { $or: [{ assignedRegionalManager: actor._id }, { employee: actor._id }] };
+  }
+  const owners = await visibleOwners(actor, permission);
+  return owners.$in ? { employee: owners } : {};
+}
+
 async function ticketVisibility(actor: InstanceType<typeof Employee>, permission: string, mine = false) {
   if (mine || actor.workforceRole === "team-leader") return { owner: actor._id };
   if (actor.role === "super-admin" || (actor.workforceRole === "hr" && permission === "ticket.view")) return {};
@@ -459,11 +472,47 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
     if (!submission) return;
     const input = z.object({ leaveType: z.string().trim().min(1).max(80), startDate: z.iso.date(), endDate: z.iso.date(), reason: z.string().trim().min(1).max(2000) }).strict().safeParse(submission.details);
     if (!input.success || input.data.endDate < input.data.startDate) return response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Check the leave dates." } });
-    const overlap = await LeaveRequest.exists({ employee: response.locals.employee._id, status: { $in: ["pending", "approved"] }, startDate: { $lte: input.data.endDate }, endDate: { $gte: input.data.startDate } });
+    const overlap = await LeaveRequest.exists({
+      employee: response.locals.employee._id,
+      status: { $in: ["pending", "pending-tl", "pending-rm", "approved"] },
+      startDate: { $lte: input.data.endDate }, endDate: { $gte: input.data.startDate },
+    });
     if (overlap) return response.status(409).json({ error: { code: "LEAVE_OVERLAP", message: "An overlapping leave request already exists." } });
+    const employee = response.locals.employee;
+    const access = await workforceAccess(employee);
+    let assignedTeamLeader: InstanceType<typeof Employee> | null = null;
+    let assignedRegionalManager: InstanceType<typeof Employee> | null = null;
+    if (access.roleCategory === "agent") {
+      assignedTeamLeader = employee.reportingManager ? await Employee.findOne({
+        employeeId: employee.reportingManager, active: true, archived: { $ne: true }, role: "employee",
+      }).select("_id employeeId workforceRole reportingManager") : null;
+      const teamLeaderAccess = assignedTeamLeader ? await workforceAccess(assignedTeamLeader) : null;
+      if (!assignedTeamLeader || teamLeaderAccess?.roleKey !== "team-leader" || !assignedTeamLeader.reportingManager) {
+        return response.status(400).json({
+          error: { code: "LEAVE_APPROVAL_CHAIN_REQUIRED", message: "Your assigned Team Leader and Reporting Manager must be configured before applying for leave." },
+        });
+      }
+      assignedRegionalManager = await Employee.findOne({
+        employeeId: assignedTeamLeader.reportingManager, active: true, archived: { $ne: true }, role: "employee",
+      }).select("_id employeeId workforceRole");
+      const regionalManagerAccess = assignedRegionalManager ? await workforceAccess(assignedRegionalManager) : null;
+      if (regionalManagerAccess?.roleKey !== "rm") {
+        return response.status(400).json({
+          error: { code: "LEAVE_APPROVAL_CHAIN_REQUIRED", message: "Your Team Leader must have an active RM assigned before applying for leave." },
+        });
+      }
+    }
     const attachment = await uploadAttachment(submission.file, cloudinary, response);
     if (!attachment) return;
-    const row = new LeaveRequest({ ...input.data, ...attachment, employee: response.locals.employee._id, history: [{ action: "created", actor: response.locals.employee._id }] });
+    const row = new LeaveRequest({
+      ...input.data, ...attachment, employee: employee._id,
+      ...(assignedTeamLeader && assignedRegionalManager ? {
+        assignedTeamLeader: assignedTeamLeader._id,
+        assignedRegionalManager: assignedRegionalManager._id,
+        status: "pending-tl",
+      } : {}),
+      history: [{ action: "created", actor: employee._id }],
+    });
     await saveSubmission(row, () => LeaveRequest.exists({ _id: row._id }), cloudinary);
     response.status(201).json({ data: row });
   });
@@ -471,13 +520,20 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
     response.json({ data: await LeaveRequest.find({ employee: response.locals.employee._id }).sort({ createdAt: -1 }).lean() });
   });
   router.get("/leaves", requirePermission("leave.view"), async (_request, response) => {
-    const owners = await visibleOwners(response.locals.employee, "leave.view");
-    response.json({ data: await LeaveRequest.find(owners.$in ? { employee: owners } : {}).sort({ createdAt: -1 }).limit(200).lean() });
+    const actor = response.locals.employee;
+    const rows = await LeaveRequest.find(await leaveVisibility(actor, "leave.view")).sort({ createdAt: -1 }).limit(200).lean();
+    const employees = rows.length ? await Employee.find({ _id: { $in: rows.map(row => row.employee) } })
+      .select("employeeId name team").lean() : [];
+    const employeeById = new Map(employees.map(person => [String(person._id), person]));
+    response.json({ data: rows.map(row => ({
+      ...row,
+      employee: employeeById.get(String(row.employee)) ?? row.employee,
+    })) });
   });
   router.get("/leaves/:leaveId/attachment", async (request, response) => {
-    const owners = await visibleOwners(response.locals.employee, "leave.view");
+    const filter = await leaveVisibility(response.locals.employee, "leave.view");
     const row = isObjectIdOrHexString(request.params.leaveId)
-      ? await LeaveRequest.findOne({ _id: request.params.leaveId, ...(owners.$in ? { employee: owners } : {}) }).select("attachment +attachmentCloud")
+      ? await LeaveRequest.findOne({ _id: request.params.leaveId, ...filter }).select("attachment +attachmentCloud")
       : null;
     await sendAttachment(response, cloudinary, row);
   });
@@ -493,6 +549,34 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
     const access = await workforceAccess(actor);
     if (decision === "reject" && actor.role !== "super-admin" && !access.permissions.includes("leave.reject")) {
       return response.status(403).json({ error: { code: "FORBIDDEN", message: "You do not have permission to reject leave requests." } });
+    }
+    if (decision === "cancel" && ["team-leader", "rm"].includes(access.roleKey)) {
+      return response.status(403).json({ error: { code: "FORBIDDEN", message: "Only HR or Super Admin can cancel a leave request." } });
+    }
+    if (["team-leader", "rm"].includes(access.roleKey) && decision !== "cancel") {
+      const assigned: Record<string, unknown> = access.roleKey === "team-leader"
+        ? { assignedTeamLeader: actor._id, status: "pending-tl" }
+        : { assignedRegionalManager: actor._id, status: "pending-rm" };
+      const isTeamLeader = access.roleKey === "team-leader";
+      const status = decision === "reject" ? "rejected"
+        : decision === "approve" && isTeamLeader ? "pending-rm" : "approved";
+      const action = decision === "reject" ? "rejected"
+        : isTeamLeader ? "team-leader-approved" : "rm-approved";
+      const row = await LeaveRequest.findOneAndUpdate({
+        _id: String(request.params.leaveId), ...assigned,
+      }, {
+        $set: { status },
+        $push: { history: { action, actor: actor._id, note: input.data.note } },
+      }, { new: true });
+      if (!row) return response.status(404).json({
+        error: { code: "LEAVE_NOT_FOUND", message: "Leave request not found, not assigned to you, or already reviewed." },
+      });
+      if (status === "approved") {
+        const days = Math.round((Date.parse(row.endDate) - Date.parse(row.startDate)) / 86_400_000) + 1;
+        await LeaveBalance.updateOne({ employee: row.employee, leaveType: row.leaveType, period: row.startDate.slice(0, 4) }, { $inc: { balance: -days } }, { upsert: true });
+      }
+      response.json({ data: row });
+      return;
     }
     const owners = await visibleOwners(actor, "leave.approve");
     const status = decision === "approve" ? "approved" : decision === "reject" ? "rejected" : "cancelled";
@@ -582,9 +666,9 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
   router.get("/live/attendance", requirePermission("attendance.view"), async (_request, response) => {
     const now = new Date();
     const actor = response.locals.employee;
-    const agents = actor.workforceRole === "team-leader"
-      ? await Employee.find(await rosterEmployees(actor, "team")).select("_id").lean() : null;
-    const rows = await Attendance.find({ checkedOutAt: null, ...(agents ? { employee: { $in: agents.map(agent => agent._id) } } : {}) })
+    const access = await workforceAccess(actor);
+    const visibleEmployees = await Employee.find(await rosterEmployees(actor, access.scope)).select("_id").lean();
+    const rows = await Attendance.find({ checkedOutAt: null, employee: { $in: visibleEmployees.map(person => person._id) } })
       .sort({ checkedInAt: -1 }).limit(500).lean();
     response.setHeader("Cache-Control", "no-store");
     response.json({ data: { serverTime: now, count: rows.length, records: rows } });
@@ -594,7 +678,7 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
     const [employees, attendance, leaves, tickets] = await Promise.all([
       Employee.countDocuments({ active: true, role: { $ne: "super-admin" } }),
       response.locals.employee.role === "super-admin" ? undefined : Attendance.countDocuments({ checkedOutAt: null }),
-      LeaveRequest.countDocuments({ status: "pending" }),
+      LeaveRequest.countDocuments({ status: { $in: ["pending", "pending-tl", "pending-rm"] } }),
       SupportTicket.countDocuments({ status: { $in: ["open", "in-progress", "reopened"] } }),
     ]);
     response.json({ data: { employees, activeAttendance: attendance, pendingLeaves: leaves, openTickets: tickets } });

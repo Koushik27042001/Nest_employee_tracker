@@ -7,6 +7,7 @@ import type { Employee } from "./api";
 export type RequestPage = "Leave requests" | "Support tickets";
 type RecordSummary = {
   _id: string;
+  employee?: { employeeId: string; name: string; team?: string };
   title?: string;
   description?: string;
   leaveType?: string;
@@ -14,6 +15,7 @@ type RecordSummary = {
   endDate?: string;
   reason?: string;
   status: string;
+  history?: { action: string; actor: string; note?: string; at: string }[];
   confidential?: boolean;
   attachment?: { name: string; size: number };
 };
@@ -99,6 +101,26 @@ export function Requests({ page, employee }: { page: RequestPage; employee: Empl
     }
   }
 
+  async function decide(record: RecordSummary, decision: "approve" | "reject") {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const { token } = await api<{ token: string }>("/auth/csrf-token");
+      await api(`${base}/${record._id}/${decision}`, {}, token);
+      setNotice(decision === "reject" ? "Leave request rejected."
+        : employee.roleKey === "team-leader"
+          ? "Leave approved by the Team Leader and sent to the RM for review."
+          : "Leave request approved.");
+      setRevision(value => value + 1);
+    } catch (failure) {
+      setError(message(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return <div className="requests-layout">
     {loadError && <div role="alert"><p className="error">{loadError}</p>
       <button type="button" className="secondary" onClick={() => setRevision(value => value + 1)}>Try again</button>
@@ -136,7 +158,7 @@ export function Requests({ page, employee }: { page: RequestPage; employee: Empl
     <section className="panel">
       <h2>{leave && (!canReviewLeave || mine) ? "My leave requests" : page}</h2>
       {canReviewLeave && <button className="secondary" onClick={() => { setRecords(null); setMine(!mine); }}>
-        {mine ? "View team requests" : "View my leave requests"}
+        {mine ? "View assigned requests" : "View my leave requests"}
       </button>}
       {!records && !loadError && <p className="muted">Loading…</p>}
       {records?.length === 0 && <p className="muted">{leave ? "No leave requests yet." : "No support tickets yet."}</p>}
@@ -146,12 +168,23 @@ export function Requests({ page, employee }: { page: RequestPage; employee: Empl
             <h3>{leave ? record.leaveType : record.title}</h3>
             <span className="role-status">{record.status.replaceAll("-", " ")}</span>
           </header>
+          {leave && record.employee && <p className="muted">Requested by {record.employee.name} · {record.employee.employeeId}
+            {record.employee.team ? ` · ${record.employee.team}` : ""}</p>}
           {leave && <p className="muted">{record.startDate} to {record.endDate}</p>}
+          {leave && record.status === "pending-tl" && <p className="muted">Waiting for the assigned Team Leader.</p>}
+          {leave && record.status === "pending-rm" && <p className="muted">Team Leader approved · waiting for RM review.</p>}
           {record.confidential && <p className="muted">Confidential</p>}
           <p className="request-description">{leave ? record.reason : record.description}</p>
           {record.attachment && <button className="ghost" onClick={() => void download(record)}>
             Download {record.attachment.name}
           </button>}
+          {leave && can(employee, "leave.approve") &&
+            ((employee.roleKey === "team-leader" && record.status === "pending-tl") ||
+              (employee.roleKey === "rm" && record.status === "pending-rm")) &&
+            <div className="actions">
+              <button className="primary" disabled={busy} onClick={() => void decide(record, "approve")}>Approve leave</button>
+              <button className="secondary" disabled={busy} onClick={() => void decide(record, "reject")}>Reject leave</button>
+            </div>}
         </article>)}
       </div>
     </section>

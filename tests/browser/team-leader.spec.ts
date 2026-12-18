@@ -73,3 +73,48 @@ test("HR can add a missing birth date and see the birthday on the dashboard", as
   await expect(reminders).toContainText("Tomorrow");
   await expect(reminders).not.toContainText("1991");
 });
+
+test("agent leave is approved by the assigned TL and then the RM", async ({ page }) => {
+  let roleKey = "team-leader";
+  let status = "pending-tl";
+  const permissions = ["employee.view", "attendance.view", "leave.create", "leave.view", "leave.approve", "leave.reject"];
+  const leave = {
+    _id: "0123456789abcdef01234567", leaveType: "Annual leave",
+    startDate: "2026-12-20", endDate: "2026-12-21", reason: "Personal",
+    employee: { employeeId: "AGT1", name: "Test Agent", team: "West" },
+  };
+  await page.route("**/api/v1/**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/auth/session")) return route.fulfill({ json: { data: {
+      name: roleKey === "team-leader" ? "Test Lead" : "Test RM", employeeId: "MGT1",
+      role: "employee", roleCategory: "management", roleKey, scope: "team", permissions,
+      department: "Sales", team: "West", shift: { name: "Day", start: "09:00", end: "18:00" },
+    } } });
+    if (url.pathname.endsWith("/auth/csrf-token")) return route.fulfill({ json: { data: { token: "test" } } });
+    if (url.pathname.endsWith("/leaves") && route.request().method() === "GET") {
+      return route.fulfill({ json: { data: [{ ...leave, status }] } });
+    }
+    if (url.pathname.endsWith(`/${leave._id}/approve`)) {
+      expect(route.request().method()).toBe("POST");
+      status = roleKey === "team-leader" ? "pending-rm" : "approved";
+      return route.fulfill({ json: { data: { ...leave, status } } });
+    }
+    if (url.pathname.endsWith("/employees")) return route.fulfill({ json: { data: { rows: [], page: 1, total: 0, pageSize: 50 } } });
+    return route.fulfill({ json: { data: [] } });
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Leave requests" }).click();
+  await expect(page.getByText("Requested by Test Agent · AGT1 · West")).toBeVisible();
+  await page.getByRole("button", { name: "Approve leave" }).click();
+  await expect(page.getByText("Leave approved by the Team Leader and sent to the RM for review.")).toBeVisible();
+  expect(status).toBe("pending-rm");
+
+  roleKey = "rm";
+  await page.reload();
+  await page.getByRole("button", { name: "Leave requests" }).click();
+  await expect(page.getByText("Team Leader approved · waiting for RM review.")).toBeVisible();
+  await page.getByRole("button", { name: "Approve leave" }).click();
+  await expect(page.getByText("Leave request approved.")).toBeVisible();
+  expect(status).toBe("approved");
+});

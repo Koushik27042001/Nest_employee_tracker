@@ -68,6 +68,8 @@ The employee portal navigation includes the following pages, subject to permissi
 
 - Where permitted, submit a leave type, date range, reason, and optional supporting file.
 - Review the employee's own leave-request status and details.
+- Calling Agents must have an assigned Team Leader, and that Team Leader must report to an active RM. The assigned TL reviews first; approval moves the request to that RM for final approval. Either reviewer may reject it.
+- Management employees' leave requests continue to go to HR. HR can review requests but cannot bypass agent TL→RM approval stages.
 - Overlapping pending or approved leave requests are rejected by the API.
 
 ### Support tickets
@@ -106,7 +108,7 @@ The management dashboard navigation is assembled from the signed-in user's permi
 
 - Authorized managers can view a read-only roster for a selected business date.
 - Filters include attendance status, department, team, employee ID, and employee search; roster results are paginated.
-- Team Leaders see only their assigned agents and relevant shift details. Other managers see only the rows allowed by their scope.
+- Team Leaders see their assigned agents; RMs see agents in their team and agents reporting through their assigned Team Leaders. Both can see agent shifts and working status. Other managers see only the rows allowed by their scope.
 - The employee's own attendance check-in/out controls are separate from the management roster.
 
 ### Employee accounts
@@ -152,8 +154,8 @@ Built-in role permissions are defined in the API. The table summarizes the inten
 | Operations Head | Scoped employee and attendance visibility, plus permitted shift, team, project, and report access. |
 | Floor Admin | Scoped employee and attendance visibility. |
 | AM (Assistant Manager) | Scoped employee, attendance, leave, and ticket visibility. |
-| Team Leader | Team-scoped employee visibility and account creation for agents in the assigned team; team attendance roster. |
-| RM (Reporting Manager) | Team-scoped employee and attendance visibility. |
+| Team Leader | Team-scoped agent attendance and profile visibility, account creation for agents in the assigned team, and first-stage review of assigned agents' leave requests. |
+| RM (Reporting Manager) | Scoped agent attendance and profile visibility, including agents reporting through assigned Team Leaders; final review of agent leave requests after TL approval. |
 | Collection Department | Collection records and associated reports, within department scope. |
 | Tech | Built-in management role, available for authorized account creation. |
 | Calling Agent | Personal attendance and breaks, own leave requests, and support tickets. |
@@ -194,7 +196,7 @@ The API also has permission-guarded endpoints and data models for the following:
 - Attendance correction requests and HR approval/rejection.
 - Live attendance, report summaries and exports, audit logs, notifications, announcements, collections, and system settings.
 
-These are API capabilities, not a promise that every item has a dedicated, complete dashboard screen. In particular, the current request screens let users submit and view leave/ticket items, but do not expose all leave decision or ticket-response/closure controls. Some resource, announcement, audit, and settings operations are also API-only. Check the [API contract](./api-contract.md) before relying on an endpoint as a user-facing workflow.
+These are API capabilities, not a promise that every item has a dedicated, complete dashboard screen. The leave request screens expose the Calling Agent→TL→RM approval flow and HR review for management employees. Ticket-response/closure controls and some resource, announcement, audit, and settings operations remain API-only. Check the [API contract](./api-contract.md) before relying on an endpoint as a user-facing workflow.
 
 ## 8. Attachments and external services
 

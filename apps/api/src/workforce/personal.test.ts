@@ -209,8 +209,9 @@ it.each(["hr", "admin", "super-admin", "team-leader", "operations-head", "collec
   "%s has role-appropriate attendance access and requests leave for their own ID", async workforceRole => {
     const admin = workforceRole === "super-admin";
     const actor = new Employee({ ...identity, workforceRole, role: admin ? "super-admin" : "employee",
+      ...(workforceRole === "calling-agent" ? { reportingManager: "TL1" } : {}),
       shift: { name: "General", start: "09:00", end: "18:00" } });
-    vi.spyOn(Employee, "findOne").mockResolvedValue(actor);
+    const employeeFind = vi.spyOn(Employee, "findOne").mockResolvedValue(actor);
     vi.spyOn(WorkforceRole, "findOne").mockReturnValue({ lean: async () => ({
       key: "custom-manager", category: "management", scope: "project", permissions: [], status: "active",
     }) } as never);
@@ -244,10 +245,26 @@ it.each(["hr", "admin", "super-admin", "team-leader", "operations-head", "collec
       await post("/attendance/check-out").send({}).expect(200);
       expect(update).toHaveBeenCalledWith(expect.objectContaining({ employee: actor.id }), expect.anything(), {});
     }
+    if (workforceRole === "calling-agent") {
+      const teamLeader = new Employee({
+        employeeId: "TL1", workforceRole: "team-leader", reportingManager: "RM1",
+        department: actor.department, team: actor.team,
+      });
+      const regionalManager = new Employee({
+        employeeId: "RM1", workforceRole: "rm", department: actor.department, team: actor.team,
+      });
+      employeeFind.mockResolvedValueOnce(actor)
+        .mockReturnValueOnce({ select: vi.fn().mockResolvedValue(teamLeader) } as never)
+        .mockReturnValueOnce({ select: vi.fn().mockResolvedValue(regionalManager) } as never);
+    }
     const result = await post("/leaves").send({
       leaveType: "Annual", startDate: "2027-01-12", endDate: "2027-01-13", reason: "Travel",
     }).expect(201);
     expect(result.body.data.employee).toBe(actor.id);
+    if (workforceRole === "calling-agent") expect(result.body.data.status).toBe("pending-tl");
+    if (["hr", "admin", "team-leader", "operations-head", "collections"].includes(workforceRole)) {
+      expect(result.body.data.status).toBe("pending");
+    }
     if (workforceRole === "hr") {
       const decision = vi.spyOn(LeaveRequest, "findOneAndUpdate").mockResolvedValue(null);
       await post("/leaves/"+result.body.data._id+"/approve").send({}).expect(404);

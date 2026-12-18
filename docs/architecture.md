@@ -12,7 +12,7 @@ API routes validate inputs, verify JWTs, and authorize the requested operation a
 | departments, teams, projects, campaigns | Teams belong to departments and reference leaders and operations heads. Campaigns reference projects. Index user department and team IDs. |
 | shifts, shiftAssignments, holidays, breakPolicies | Effective-dated assignments link shifts to employees. Shifts reference holiday calendars and break policies. |
 | attendanceRecords, breakRecords, attendanceCorrections | Attendance references assigned shift and employee. Unique employee/business date and partial unique active employee index. Breaks reference attendance with a partial unique index for one active break. Close break and attendance in a transaction. Corrections reference the affected record and decision-maker. |
-| leaveTypes, leavePolicies, leaveBalances, leaveRequests | Balance is unique by employee, type and allocation period. Requests contain approval history. Serialize overlap checks per employee and deduct balance in the approval transaction. Index status and date range. |
+| leaveTypes, leavePolicies, leaveBalances, leaveRequests | Balance is unique by employee, type and allocation period. Requests contain approval history; agent requests retain assigned TL/RM references and proceed through `pending-tl` and `pending-rm` before final approval. Management employee requests remain HR-reviewed. Serialize overlap checks per employee and deduct balance on final approval. Index reviewer/status and date range. |
 | supportTickets, ticketMessages | Tickets identify owner, assignee, department and confidentiality. Messages reference the ticket. Index owner, assignee and status. Attachments inherit access checks from their parent. |
 | announcements, notifications | Announcements target explicit audiences. Notifications belong to recipients and have read timestamps. |
 | collectionRecords | Separate operational records referencing project and assignee. |
@@ -25,7 +25,8 @@ These are seed defaults. Custom roles use the same permissions and server-side s
 | Role | Default access |
 | --- | --- |
 | All active employees | Own attendance, breaks, leave, tickets, profile and notifications |
-| Team Leader | Own-team agent profiles and attendance, own-team Calling Agent account creation, and no payroll or support-ticket access. HR handles employee-wide payroll and tickets. |
+| Team Leader | Own-team agent profiles and attendance, own-team Calling Agent account creation, and first-stage review of assigned agent leave requests. HR handles management leave, employee-wide payroll and tickets. |
+| RM | Scoped agent attendance and final review of agent leave requests approved by their assigned TL. |
 | Operations Head | Assigned department workforce, shift and report visibility |
 | HR | Organization employee onboarding, attendance review/correction, leave decisions and ticket assignment |
 | Admin | Organization employee and resource administration, attendance visibility and support management |

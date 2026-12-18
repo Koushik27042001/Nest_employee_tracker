@@ -424,7 +424,7 @@ async function calculateEmployee(employee: EmployeeRow, month: string): Promise<
   const [attendance, leaveRows, policies, holidays, yearHolidays, overtime, balances, previousBalances] = await Promise.all([
     Attendance.find({ employee: employee._id, businessDate: { $gte: first, $lte: last } })
       .select("businessDate checkedInAt checkedOutAt status breaks").lean(),
-    LeaveRequest.find({ employee: employee._id, status: { $in: ["approved", "pending"] },
+    LeaveRequest.find({ employee: employee._id, status: { $in: ["approved", "pending", "pending-tl", "pending-rm"] },
       startDate: { $lte: last }, endDate: { $gte: first } }).select("leaveType startDate endDate status").lean(),
     LeavePolicy.find({ active: true }).sort({ name: 1 }).lean(),
     Holiday.find({ active: true, holidayCalendar: { $in: [settings.holidayCalendar, "default"] }, date: { $gte: first, $lte: last } })
@@ -443,7 +443,7 @@ async function calculateEmployee(employee: EmployeeRow, month: string): Promise<
     leaveType: row.leaveType,
     paid: policyMap.has(row.leaveType) ? policyMap.get(row.leaveType)! : null,
   }));
-  const pendingLeaveDays = leaveRows.filter((row) => row.status === "pending").reduce((total, row) => {
+  const pendingLeaveDays = leaveRows.filter((row) => ["pending", "pending-tl", "pending-rm"].includes(row.status)).reduce((total, row) => {
     const lower = row.startDate > first ? row.startDate : first;
     const upper = row.endDate < last ? row.endDate : last;
     if (lower > upper) return total;
@@ -479,7 +479,7 @@ async function calculateEmployee(employee: EmployeeRow, month: string): Promise<
   const currentBalanceMap = new Map(balances.map((item) => [item.leaveType, item]));
   const priorBalanceMap = new Map(previousBalances.map((item) => [item.leaveType, item]));
   const annualLeaves = await LeaveRequest.find({
-    employee: employee._id, status: { $in: ["approved", "pending"] },
+    employee: employee._id, status: { $in: ["approved", "pending", "pending-tl", "pending-rm"] },
     startDate: { $lte: yearLast }, endDate: { $gte: yearFirst },
   }).select("leaveType startDate endDate status").lean();
   const leaveSummary = policies.map((policy) => {
@@ -496,7 +496,8 @@ async function calculateEmployee(employee: EmployeeRow, month: string): Promise<
         if (!policy.paid || from > to) return sum;
         return sum + scheduledLeaveDays(from, to, settings.weekOffDays, new Set(yearHolidays.map((holiday) => holiday.date)));
       }, 0);
-    const pending = annualLeaves.filter((item) => item.leaveType === policy.name && item.status === "pending")
+    const pending = annualLeaves.filter((item) => item.leaveType === policy.name &&
+      ["pending", "pending-tl", "pending-rm"].includes(item.status))
       .reduce((sum, item) => {
         const from = item.startDate > yearFirst ? item.startDate : yearFirst;
         const to = item.endDate < yearLast ? item.endDate : yearLast;

@@ -3,10 +3,13 @@ import { Types } from "mongoose";
 import request from "supertest";
 import { afterEach, expect, it, vi } from "vitest";
 import { createApp } from "../app.ts";
-import { LeaveRequest, SupportTicket } from "./models.ts";
+import { Employee, LeaveRequest, SupportTicket } from "./models.ts";
 import { mountExtendedRoutes } from "./modules.ts";
 
-const actor = { _id: new Types.ObjectId(), role: "employee", department: "Operations" };
+const actor = {
+  _id: new Types.ObjectId(), employeeId: "AGT1", role: "employee",
+  workforceRole: "calling-agent", reportingManager: "TL1", department: "Operations", team: "Support",
+};
 const pdf = Buffer.from("%PDF-1.4\n%%EOF\n");
 const cloud = {
   upload: vi.fn(async () => ({ assetId: "asset-id", publicId: "private-id" })),
@@ -40,6 +43,16 @@ it("submits a ticket with a private attachment and returns only its file metadat
 });
 
 it("rejects an invalid leave attachment before uploading or creating the request", async () => {
+  const teamLeader = new Employee({
+    employeeId: "TL1", workforceRole: "team-leader", reportingManager: "RM1",
+    department: "Operations", team: "Support",
+  });
+  const regionalManager = new Employee({
+    employeeId: "RM1", workforceRole: "rm", department: "Operations", team: "Support",
+  });
+  vi.spyOn(Employee, "findOne")
+    .mockReturnValueOnce({ select: vi.fn().mockResolvedValue(teamLeader) } as never)
+    .mockReturnValueOnce({ select: vi.fn().mockResolvedValue(regionalManager) } as never);
   vi.spyOn(LeaveRequest.collection, "findOne").mockResolvedValue(null);
   const insert = vi.spyOn(LeaveRequest.collection, "insertOne");
   await request(app()).post("/api/v1/leaves")

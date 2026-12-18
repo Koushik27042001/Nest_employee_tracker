@@ -166,11 +166,13 @@ const attachmentFields = {
 export const LeaveRequest = model("LeaveRequest", new Schema({
   ...attachmentFields,
   employee: { type: Schema.Types.ObjectId, required: true, ref: "Employee", index: true },
+  assignedTeamLeader: { type: Schema.Types.ObjectId, ref: "Employee", index: true },
+  assignedRegionalManager: { type: Schema.Types.ObjectId, ref: "Employee", index: true },
   leaveType: { type: String, required: true },
   startDate: { type: String, required: true },
   endDate: { type: String, required: true },
   reason: { type: String, required: true, maxlength: 2000 },
-  status: { type: String, enum: ["pending", "approved", "rejected", "cancelled"], default: "pending", index: true },
+  status: { type: String, enum: ["pending", "pending-tl", "pending-rm", "approved", "rejected", "cancelled"], default: "pending", index: true },
   history: { type: [new Schema({
     action: { type: String, required: true },
     actor: { type: Schema.Types.ObjectId, required: true, ref: "Employee" },
@@ -178,6 +180,8 @@ export const LeaveRequest = model("LeaveRequest", new Schema({
     at: { type: Date, default: Date.now },
   }, { _id: false })], default: [] },
 }, { timestamps: true }));
+LeaveRequest.schema.index({ assignedTeamLeader: 1, status: 1, createdAt: -1 });
+LeaveRequest.schema.index({ assignedRegionalManager: 1, status: 1, createdAt: -1 });
 export const LeavePolicy = model("LeavePolicy", new Schema({
   name: { type: String, required: true, unique: true },
   annualAllowance: { type: Number, required: true, min: 0 },

@@ -54,6 +54,7 @@ Before check-in, signing out within eight hours of login requires a reason recor
 | POST /api/v1/breaks/end | Ends the active break. |
 | GET /api/v1/breaks/me | Returns recent attendance records with their break history. |
 | GET /api/v1/management/attendance | Returns a scoped, paginated workforce attendance roster. Supports date, employee ID, name/email search, department, team and status filters; requires `attendance.view`. |
+| GET /api/v1/live/attendance | Returns active attendance records only for employees in the caller's permitted roster. Team Leaders and RMs are limited to their assigned agent reporting scope. |
 | GET /api/v1/management/workforce | Returns a scoped employee roster; requires `employee.view`. |
 | GET /api/v1/employees?page=&search=&department=&team=&status= | Returns a paginated employee directory filtered within the caller's access scope, including a `hasNext` pagination flag; requires `employee.view`. |
 | GET /api/v1/employees/reporting-managers | Returns active management employees available as reporting-manager choices within the caller's scope; requires `employee.view`. |
@@ -73,7 +74,7 @@ Before check-in, signing out within eight hours of login requires a reason recor
 | /auth/sessions | Session lifetime and renewal metadata |
 | /employees | Scoped searchable directory and employee details/updates. Creation returns initial credentials. For older pending accounts, the activation endpoint issues a token for `/auth/activate-account`. Role changes use the dedicated role assignment endpoint. |
 | /attendance/corrections | Request, list, approve and reject corrections |
-| /leaves, /leave/policies, /leave/balances/me | Apply, list, approve, reject, cancel and balance access |
+| /leaves, /leave/policies, /leave/balances/me | Apply, list, approve, reject, cancel and balance access. Agent requests require an assigned TL and RM, start in `pending-tl`, move to `pending-rm` after TL approval, and become `approved` or `rejected` after RM review. Management employee requests remain `pending` for HR review. |
 | /tickets | Create, list, message, resolve, reopen and close |
 | /departments, /teams, /projects, /campaigns | Scoped resource CRUD |
 | /shifts, /shifts/:shiftId/assignments, /holidays | Shift, assignment and holiday administration |

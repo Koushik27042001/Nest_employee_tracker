@@ -296,6 +296,8 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
   const canViewWorkforce = isSuperAdmin || employee.permissions?.includes("attendance.view");
   const canManageRoles = employee.permissions?.includes("role.manage") ?? isSuperAdmin;
   const isTL = employee.roleKey === "team-leader";
+  const isRM = employee.roleKey === "rm";
+  const isAgentManager = isTL || isRM;
   const canProvision = isSuperAdmin || (isTL && can(employee, "employee.create")) || (employee.scope === "organization" &&
     can(employee, "employee.create") && can(employee, "employee.assign"));
   const pages: Page[] = [
@@ -308,7 +310,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
     ...(!isSuperAdmin ? ["My payslips" as const] : []),
     ...(isSuperAdmin ? ["Initial passwords" as const] : []),
     ...(canManageRoles ? ["Roles" as const] : []),
-    ...(!isTL && (can(employee, "leave.create") || can(employee, "leave.view")) ? ["Leave requests" as const] : []),
+    ...((can(employee, "leave.create") || can(employee, "leave.view")) ? ["Leave requests" as const] : []),
     ...(!isTL && (can(employee, "ticket.create") || can(employee, "ticket.view")) ? ["Support tickets" as const] : []),
     ...(isSuperAdmin || (employee.scope === "organization" && employee.permissions?.includes("website.manage")) ? ["Website Management" as const] : []),
     "My profile",
@@ -620,7 +622,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
           </>}
         </section>}
         {page === "Workforce" && !isSuperAdmin && <section className="panel">
-          <div className="section-heading"><h2>{isTL ? "Agent attendance for my team" : "Organization attendance"}</h2>
+          <div className="section-heading"><h2>{isAgentManager ? "Agent attendance for my team" : "Organization attendance"}</h2>
             <button className="secondary" onClick={() => setRevision((value) => value + 1)}>Refresh</button></div>
           <div className="profile-grid" style={{ marginBlock: "1rem" }}>
             <label>Business date<input type="date" value={filterDate} onChange={(event) => setFilterDate(event.target.value)} /></label>
@@ -645,12 +647,12 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
           </div>
           {roster && <><p className="muted">Attendance for {roster.date} · times shown in Asia/Kolkata</p>
             <div className="table-wrap"><table>
-              <thead><tr><th>Employee</th><th>Department</th><th>Team</th>{isTL && <th>Shift (IST)</th>}<th>Status</th><th>Check in</th><th>Check out</th></tr></thead>
+              <thead><tr><th>Employee</th><th>Department</th><th>Team</th>{isAgentManager && <th>Shift (IST)</th>}<th>Status</th><th>Check in</th><th>Check out</th></tr></thead>
               <tbody>{roster.employees.map((row) => <tr key={row.employeeId}>
                 <td>{row.name} &middot; {row.employeeId}
-                  {isTL && <div className="muted">{row.designation || "Agent"} &middot; {row.email}</div>}
+                  {isAgentManager && <div className="muted">{row.designation || "Agent"} &middot; {row.email}</div>}
                 </td><td>{row.department}</td><td>{row.team}</td>
-                {isTL && <td>{row.shift && <>{row.shift.name}<br />{row.shift.start} &ndash; {row.shift.end}</>}</td>}
+                {isAgentManager && <td>{row.shift && <>{row.shift.name}<br />{row.shift.start} &ndash; {row.shift.end}</>}</td>}
                 <td>{!row.active ? "Inactive" : attendanceLabels[row.attendanceStatus]}</td>
                 <td>{row.checkedInAt ? formatTime.format(new Date(row.checkedInAt)) : "—"}</td>
                 <td>{row.checkedOutAt ? formatTime.format(new Date(row.checkedOutAt)) : "—"}</td>

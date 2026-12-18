@@ -54,9 +54,9 @@ const permissions = {
   "floor-admin": ["employee.view", "attendance.view"],
   am: ["employee.view", "attendance.view", "leave.view", "ticket.view"],
   "team-leader": [
-    "employee.view", "employee.create", "attendance.view",
+    "employee.view", "employee.create", "attendance.view", "leave.view", "leave.approve", "leave.reject",
   ],
-  rm: ["employee.view", "attendance.view"],
+  rm: ["employee.view", "attendance.view", "leave.view", "leave.approve", "leave.reject"],
   collections: ["collection.view", "collection.manage", "report.view"],
   tech: [],
   "calling-agent": [
@@ -176,13 +176,34 @@ export function employeeTextSearch(value: string) {
 
 // Team leaders can read attendance for agents in their assigned team only.
 export async function rosterEmployees(actor: InstanceType<typeof Employee>, scope: string) {
-  if (actor.workforceRole !== "team-leader" || actor.role === "super-admin") return scopedEmployees(actor, scope);
-  const agents = await WorkforceRole.distinct("key", { category: "agent" });
-  return {
-    archived: { $ne: true }, role: "employee" as const, team: actor.team,
-    $or: [{ department: actor.department }, { reportingManager: actor.employeeId }],
-    workforceRole: { $in: ["calling-agent", ...agents, null] },
-  };
+  if (actor.role === "super-admin") return scopedEmployees(actor, scope);
+  if (actor.workforceRole === "team-leader") {
+    const agents = await WorkforceRole.distinct("key", { category: "agent" });
+    return {
+      archived: { $ne: true }, role: "employee" as const, team: actor.team,
+      $or: [{ department: actor.department }, { reportingManager: actor.employeeId }],
+      workforceRole: { $in: ["calling-agent", ...agents, null] },
+    };
+  }
+  if (actor.workforceRole === "rm") {
+    const [agents, leaders] = await Promise.all([
+      WorkforceRole.distinct("key", { category: "agent" }),
+      Employee.find({
+        archived: { $ne: true }, active: true, role: "employee", workforceRole: "team-leader",
+        reportingManager: actor.employeeId,
+      }).select("employeeId").lean(),
+    ]);
+    return {
+      archived: { $ne: true }, role: "employee" as const,
+      $or: [
+        { department: actor.department, team: actor.team },
+        { reportingManager: actor.employeeId },
+        { reportingManager: { $in: leaders.map(({ employeeId }) => employeeId) } },
+      ],
+      workforceRole: { $in: ["calling-agent", ...agents, null] },
+    };
+  }
+  return scopedEmployees(actor, scope);
 }
 
 export function scopeAllowsDelegation(actorScope: string, targetScope: string) {
@@ -430,7 +451,8 @@ export function mountManagementRoutes(router: Router, secret?: string) {
       { $project: {
         _id: 0, employeeId: 1, name: 1, department: 1, team: 1, active: 1,
         workforceRole: 1, attendanceStatus: 1,
-        ...(actor.workforceRole === "team-leader" ? { email: 1, shift: 1, designation: 1 } : {}),
+        ...(actor.workforceRole === "team-leader" || actor.workforceRole === "rm"
+          ? { email: 1, shift: 1, designation: 1 } : {}),
         checkedInAt: "$record.checkedInAt", checkedOutAt: "$record.checkedOutAt",
       } },
     ]);

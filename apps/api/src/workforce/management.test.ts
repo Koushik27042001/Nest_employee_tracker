@@ -2,8 +2,8 @@ import bcrypt from "bcrypt";
 import express from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
-import { mayDelegateRole, mountManagementRoutes, scopedEmployees, scopeAllowsDelegation, workforceAccess, WorkforceRole } from "./management.ts";
-import { Attendance, AuditLog, Employee, Holiday, LeaveRequest, SupportTicket } from "./models.ts";
+import { mayDelegateRole, mountManagementRoutes, rosterEmployees, scopedEmployees, scopeAllowsDelegation, workforceAccess, WorkforceRole } from "./management.ts";
+import { Attendance, AuditLog, Employee, Holiday, LeaveBalance, LeaveRequest, SupportTicket } from "./models.ts";
 import { Activity } from "./hr.ts";
 import { PayrollRecord } from "./payroll.ts";
 import { mountExtendedRoutes } from "./modules.ts";
@@ -572,17 +572,134 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     const tickets = vi.spyOn(SupportTicket, "find").mockReturnValue(chain as never);
     const leaves = vi.spyOn(LeaveRequest, "find").mockReturnValue(chain as never);
     try {
-      await request(tl).get("/leaves").expect(403);
-      await request(tl).post("/leaves/123/approve").send({}).expect(403);
+      await request(tl).get("/leaves").expect(200);
+      expect(leaves.mock.calls[0][0]).toEqual({ $or: [
+        { assignedTeamLeader: expect.anything() }, { employee: expect.anything() },
+      ] });
+      await request(tl).post("/leaves/123/approve").send({}).expect(400);
       await request(tl).get("/tickets").expect(200);
       expect(tickets.mock.calls[0][0]).toEqual({ owner: expect.anything() });
       await request(hr).get("/tickets").expect(200);
       await request(hr).get("/leaves").expect(200);
       expect(tickets.mock.calls[1][0]).toEqual({});
-      expect(leaves.mock.calls[0][0]).toEqual({});
+      expect(leaves.mock.calls[1][0]).toEqual({});
     } finally {
       tickets.mockRestore();
       leaves.mockRestore();
+    }
+  });
+
+  it("routes agent leave through the assigned Team Leader and RM", async () => {
+    const agent = new Employee({
+      employeeId: "AGT1", name: "Test Agent", email: "agent@example.org",
+      department: "Operations", team: "Support", reportingManager: "TL1",
+    });
+    const teamLeader = new Employee({
+      employeeId: "TL1", name: "Test Lead", email: "lead@example.org",
+      department: "Operations", team: "Support", workforceRole: "team-leader", reportingManager: "RM1",
+    });
+    const regionalManager = new Employee({
+      employeeId: "RM1", name: "Test RM", email: "rm@example.org",
+      department: "Operations", team: "Support", workforceRole: "rm",
+    });
+    const app = express();
+    app.use(express.json(), (_request, response, next) => { response.locals.employee = agent; next(); });
+    const router = express.Router();
+    mountExtendedRoutes(router);
+    app.use(router);
+    const findOne = vi.spyOn(Employee, "findOne")
+      .mockReturnValueOnce({ select: vi.fn().mockResolvedValue(teamLeader) } as never)
+      .mockReturnValueOnce({ select: vi.fn().mockResolvedValue(regionalManager) } as never);
+    const exists = vi.spyOn(LeaveRequest, "exists").mockResolvedValue(null as never);
+    const save = vi.spyOn(LeaveRequest.prototype, "save").mockResolvedValue(undefined as never);
+    try {
+      const { body } = await request(app).post("/leaves").send({
+        leaveType: "Annual", startDate: "2026-12-20", endDate: "2026-12-21", reason: "Personal",
+      }).expect(201);
+      expect(body.data.status).toBe("pending-tl");
+      expect(body.data.assignedTeamLeader).toBe(String(teamLeader._id));
+      expect(body.data.assignedRegionalManager).toBe(String(regionalManager._id));
+      expect(findOne).toHaveBeenCalledTimes(2);
+      expect(exists).toHaveBeenCalledWith(expect.objectContaining({
+        status: { $in: ["pending", "pending-tl", "pending-rm", "approved"] },
+      }));
+      expect(save).toHaveBeenCalledOnce();
+    } finally {
+      findOne.mockRestore();
+      exists.mockRestore();
+      save.mockRestore();
+    }
+  });
+
+  it("moves an agent leave request from TL review to RM review, then finalizes it", async () => {
+    const id = new Employee()._id.toString();
+    const teamLeader = new Employee({
+      employeeId: "TL1", name: "Test Lead", email: "lead@example.org",
+      department: "Operations", team: "Support", workforceRole: "team-leader",
+    });
+    const regionalManager = new Employee({
+      employeeId: "RM1", name: "Test RM", email: "rm@example.org",
+      department: "Operations", team: "Support", workforceRole: "rm",
+    });
+    const makeApp = (actor: InstanceType<typeof Employee>) => {
+      const app = express();
+      app.use(express.json(), (_request, response, next) => { response.locals.employee = actor; next(); });
+      const router = express.Router();
+      mountExtendedRoutes(router);
+      app.use(router);
+      return app;
+    };
+    const update = vi.spyOn(LeaveRequest, "findOneAndUpdate")
+      .mockResolvedValueOnce(new LeaveRequest({ _id: id, status: "pending-rm" }) as never)
+      .mockResolvedValueOnce(new LeaveRequest({
+        _id: id, status: "approved", employee: new Employee()._id, leaveType: "Annual",
+        startDate: "2026-12-20", endDate: "2026-12-21",
+      }) as never);
+    const balance = vi.spyOn(LeaveBalance, "updateOne").mockResolvedValue({ modifiedCount: 1 } as never);
+    try {
+      const tlResult = await request(makeApp(teamLeader)).post(`/leaves/${id}/approve`).send({}).expect(200);
+      expect(tlResult.body.data.status).toBe("pending-rm");
+      expect(update.mock.calls[0][0]).toMatchObject({
+        _id: id, assignedTeamLeader: teamLeader._id, status: "pending-tl",
+      });
+      expect(update.mock.calls[0]?.[1]).toMatchObject({ $set: { status: "pending-rm" } });
+
+      const rmResult = await request(makeApp(regionalManager)).post(`/leaves/${id}/approve`).send({}).expect(200);
+      expect(rmResult.body.data.status).toBe("approved");
+      expect(update.mock.calls[1][0]).toMatchObject({
+        _id: id, assignedRegionalManager: regionalManager._id, status: "pending-rm",
+      });
+      expect(update.mock.calls[1]?.[1]).toMatchObject({ $set: { status: "approved" } });
+      expect(balance).toHaveBeenCalledOnce();
+    } finally {
+      update.mockRestore();
+      balance.mockRestore();
+    }
+  });
+
+  it("limits the RM roster to their agents and Team Leaders' reporting agents", async () => {
+    const rm = new Employee({ employeeId: "RM1", department: "Operations", team: "Support", workforceRole: "rm" });
+    const leaders = vi.spyOn(Employee, "find").mockReturnValue({
+      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([{ employeeId: "TL1" }]),
+    } as never);
+    const agentRoles = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue(["custom-agent"] as never);
+    try {
+      const query = await rosterEmployees(rm, "team");
+      expect(query).toEqual({
+        archived: { $ne: true }, role: "employee",
+        $or: [
+          { department: "Operations", team: "Support" },
+          { reportingManager: "RM1" },
+          { reportingManager: { $in: ["TL1"] } },
+        ],
+        workforceRole: { $in: ["calling-agent", "custom-agent", null] },
+      });
+      expect(leaders).toHaveBeenCalledWith({
+        archived: { $ne: true }, active: true, role: "employee", workforceRole: "team-leader", reportingManager: "RM1",
+      });
+    } finally {
+      leaders.mockRestore();
+      agentRoles.mockRestore();
     }
   });
 
