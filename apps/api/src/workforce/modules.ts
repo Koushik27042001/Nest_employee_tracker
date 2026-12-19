@@ -239,7 +239,7 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
     });
     try {
       const credentials = await provisionEmployee({
-        ...account, reportingManager: reportingManager.employeeId ?? undefined,
+        ...account, reportingManager: reportingManager.employeeId ?? undefined, createdBy: actor.employeeId,
         shift: { name: "General shift", start: "09:00", end: "18:00" },
       }, workforceRole, actor.role === "super-admin" ? initialSecret : undefined);
       audit(request, "employee.create", "employee", credentials.employeeId);

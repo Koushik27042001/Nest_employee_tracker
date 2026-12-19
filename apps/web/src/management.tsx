@@ -15,6 +15,23 @@ import { Payroll, MyPayslips } from "./payroll-ui";
 import { Website } from "./website";
 
 type Page = "Holiday calendar" | "Dashboard" | "Employees" | "Employee activity" | "Payroll" | "My payslips" | "Initial passwords" | "Employee accounts" | "Website Management" | "Workforce" | "Roles" | "My profile" | RequestPage;
+function NavigationIcon({ page }: { page: Page | "My attendance" }) {
+  switch (page) {
+    case "Dashboard": return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1" /><rect x="13" y="3" width="8" height="5" rx="1" /><rect x="13" y="10" width="8" height="11" rx="1" /><rect x="3" y="13" width="8" height="8" rx="1" /></svg>;
+    case "Employees": case "Employee accounts": return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20v-1.5a6.5 6.5 0 0 1 13 0V20M16 5.2a3.5 3.5 0 0 1 0 6.6M18 14a5 5 0 0 1 3.5 4.8V20" /></svg>;
+    case "Employee activity": return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4" /></svg>;
+    case "Payroll": case "My payslips": return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 10h18m-13 5h4" /></svg>;
+    case "Initial passwords": return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2" /></svg>;
+    case "Website Management": return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></svg>;
+    case "Workforce": case "My attendance": return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>;
+    case "Roles": return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6l8-3Z" /><path d="m9 12 2 2 4-4" /></svg>;
+    case "My profile": return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21v-2a8 8 0 0 1 16 0v2" /></svg>;
+    case "Holiday calendar": return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18m-13 4h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01" /></svg>;
+    case "Leave requests": return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18m6-14H9a3 3 0 0 0 0 6h6a3 3 0 0 1 0 6H5" /></svg>;
+    case "Support tickets": return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12h-9l-5 4v-4H4z" /><path d="M8 9h8m-8 4h5" /></svg>;
+    default: return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM8 9h8m-8 4h8" /></svg>;
+  }
+}
 type PermissionGroup = { module: string; actions: string[] };
 type Role = {
   key: string; name: string; description: string; category: string; scope: string;
@@ -59,10 +76,19 @@ type AttendanceRoster = {
   employees: {
     employeeId: string; name: string; department: string; team: string; active: boolean;
     workforceRole?: string; attendanceStatus: "working" | "on-break" | "checked-out" | "not-checked-in";
+    teamLeaderName?: string;
     checkedInAt?: string; checkedOutAt?: string;
     email?: string; designation?: string; shift?: Employee["shift"];
     breaks?: { category: string; startedAt: string; endedAt?: string | null }[];
     totals?: { elapsed: number; breaks: number; net: number };
+  }[];
+};
+type TeamLeaderSummary = {
+  date: string;
+  teamLeaders: { employeeId: string; name: string; team: string; active: boolean; archived: boolean }[];
+  assignments: {
+    teamLeaderId: string | null; name: string; assigned: number;
+    working: number; onBreak: number; checkedOut: number; notCheckedIn: number;
   }[];
 };
 const scopes: Record<string, string> = {
@@ -439,16 +465,19 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
   const [roleFormVersion, setRoleFormVersion] = useState(0);
   const [roleCategory, setRoleCategory] = useState("management");
   const [roster, setRoster] = useState<AttendanceRoster | null>(null);
+  const [teamLeaderSummary, setTeamLeaderSummary] = useState<TeamLeaderSummary | null>(null);
   const [filterDate, setFilterDate] = useState(today);
   const [filterStatus, setFilterStatus] = useState("");
   const [filterDepartment, setFilterDepartment] = useState("");
   const [filterTeam, setFilterTeam] = useState("");
+  const [filterTeamLeader, setFilterTeamLeader] = useState("");
   const [filterEmployeeId, setFilterEmployeeId] = useState("");
   const [filterAttendanceSearch, setFilterAttendanceSearch] = useState("");
   const [appliedDate, setAppliedDate] = useState(today);
   const [appliedStatus, setAppliedStatus] = useState("");
   const [appliedDepartment, setAppliedDepartment] = useState("");
   const [appliedTeam, setAppliedTeam] = useState("");
+  const [appliedTeamLeader, setAppliedTeamLeader] = useState("");
   const [appliedEmployeeId, setAppliedEmployeeId] = useState("");
   const [appliedAttendanceSearch, setAppliedAttendanceSearch] = useState("");
   const [error, setError] = useState("");
@@ -505,11 +534,18 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       if (appliedStatus) query.set("status", appliedStatus);
       if (appliedDepartment) query.set("department", appliedDepartment);
       if (appliedTeam) query.set("team", appliedTeam);
+      if (appliedTeamLeader) query.set("teamLeader", appliedTeamLeader);
       if (appliedEmployeeId) query.set("employeeId", appliedEmployeeId);
       if (appliedAttendanceSearch) query.set("search", appliedAttendanceSearch);
       void api<AttendanceRoster>(`/management/attendance?${query.toString()}`).then((data) => {
         if (active) setRoster(data);
       }).catch(fail);
+      if (isRM) {
+        setTeamLeaderSummary(null);
+        void api<TeamLeaderSummary>(`/management/attendance/team-leaders?date=${encodeURIComponent(appliedDate)}`)
+          .then(data => { if (active) setTeamLeaderSummary(data); })
+          .catch(fail);
+      }
     }
     if (page === "Employee accounts" && canProvision && !isTL) {
       void api<Role[]>("/admin/account-roles").then(data => {
@@ -527,7 +563,8 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
       }).catch(fail);
     }
     return () => { active = false; };
-  }, [page, isSuperAdmin, isTL, canProvision, canManageRoles, appliedDate, appliedStatus, appliedDepartment, appliedTeam, appliedEmployeeId, rosterPage,
+  }, [page, isSuperAdmin, isTL, isRM, canProvision, canManageRoles, appliedDate, appliedStatus, appliedDepartment, appliedTeam,
+    appliedTeamLeader, appliedEmployeeId, rosterPage,
     employeePage, appliedSearch, appliedDirectoryDepartment, appliedDirectoryTeam, appliedDirectoryStatus, selectedEmployeeId,
     appliedAttendanceSearch, revision, onLogout]);
 
@@ -659,27 +696,29 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
     <aside className="sidebar">
       <div className="brand"><img src={`${import.meta.env.BASE_URL}NEST_India_Logo.svg`} width={1454} height={465} alt="NEST India" /></div>
       <button className="sidebar-toggle" aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+        aria-expanded={!sidebarCollapsed} aria-controls="management-navigation"
         onClick={() => setSidebarCollapsed(value => !value)}>
-        <span aria-hidden="true">{sidebarCollapsed ? "+" : "-"}</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={sidebarCollapsed ? "m9 18 6-6-6-6" : "m15 18-6-6 6-6"} /></svg>
         {!sidebarCollapsed && <span>Collapse sidebar</span>}
       </button>
-      <nav aria-label="Management navigation">
+      <nav id="management-navigation" aria-label="Management navigation">
         {!isSuperAdmin && <button disabled={busy} title={sidebarCollapsed ? "My attendance" : undefined}
-          aria-label={sidebarCollapsed ? "My attendance" : undefined} onClick={onPersonal}>
-          {sidebarCollapsed ? "A" : "My attendance"}
+          aria-label="My attendance" onClick={onPersonal}>
+          <NavigationIcon page="My attendance" /><span className="nav-label">My attendance</span>
         </button>}
         {pages.map((item) =>
           <button key={item} className={page === item ? "selected" : ""} aria-current={page === item ? "page" : undefined}
             disabled={busy} title={sidebarCollapsed ? item : undefined}
-            aria-label={sidebarCollapsed ? item : undefined} onClick={() => selectPage(item)}>
-            {sidebarCollapsed ? item.slice(0, 1) : item}
+            aria-label={item} onClick={() => selectPage(item)}>
+            <NavigationIcon page={item} /><span className="nav-label">{item}</span>
           </button>)}</nav>
       <div className="sidebar-foot"><div><strong>{employee.name}</strong><small>{employee.roleName ?? "Super Admin"}</small></div></div>
     </aside>
     <div className="content">
       <header className="topbar"><span>{employee.roleName ?? "Super Admin"}</span>
         <button className="ghost command-open" disabled={busy} onClick={() => setPaletteOpen(true)}>
-          Search <kbd>Ctrl K</kbd>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></svg>
+          <span>Search pages or employees</span><kbd>Ctrl K</kbd>
         </button>
         <button className="ghost" disabled={busy} onClick={() => void submit("/auth/logout", {}, "POST", "", undefined, onLogout)}>Sign out</button>
       </header>
@@ -709,8 +748,11 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
             setAppliedDirectoryStatus(directoryStatus);
             setSelectedEmployeeId("");
           }}>
-            <label>Search employees<input type="search" maxLength={120} value={directorySearch}
-              placeholder="ID, name, email or designation" onChange={event => setDirectorySearch(event.target.value)} /></label>
+            <label>Search employees<div className="directory-search-field">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></svg>
+              <input type="search" maxLength={120} value={directorySearch}
+                placeholder="ID, name, email or designation" onChange={event => setDirectorySearch(event.target.value)} />
+            </div></label>
             <label>Department<input maxLength={120} value={directoryDepartment}
               onChange={event => setDirectoryDepartment(event.target.value)} /></label>
             <label>Team<input maxLength={120} value={directoryTeam}
@@ -781,6 +823,20 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
         {page === "Workforce" && !isSuperAdmin && <section className="panel">
           <div className="section-heading"><h2>{isAgentManager ? "Agent attendance for my team" : "Organization attendance"}</h2>
             <button className="secondary" onClick={() => setRevision((value) => value + 1)}>Refresh</button></div>
+          {isRM && <section className="panel" aria-label="Team Leader assignment summary" style={{ marginBlock: "1rem" }}>
+            <div className="section-heading"><h3>Agent assignments by Team Leader</h3>
+              <span className="muted">Attendance status for {teamLeaderSummary?.date ?? appliedDate}</span></div>
+            {!teamLeaderSummary ? <p role="status" className="muted">Loading Team Leader assignments...</p>
+              : !teamLeaderSummary.assignments.length ? <p className="muted">No agent assignments found in your reporting scope.</p>
+                : <div className="table-wrap"><table>
+                  <thead><tr><th>Team Leader</th><th>Assigned agents</th><th>Working</th><th>On break</th>
+                    <th>Checked out</th><th>Not checked in</th></tr></thead>
+                  <tbody>{teamLeaderSummary.assignments.map((row, index) => <tr key={row.teamLeaderId ?? row.name + index}>
+                    <td>{row.name}</td><td>{row.assigned}</td><td>{row.working}</td><td>{row.onBreak}</td>
+                    <td>{row.checkedOut}</td><td>{row.notCheckedIn}</td>
+                  </tr>)}</tbody>
+                </table></div>}
+          </section>}
           <div className="profile-grid" style={{ marginBlock: "1rem" }}>
             <label>Business date<input type="date" value={filterDate} onChange={(event) => setFilterDate(event.target.value)} /></label>
             <label>Attendance status<select value={filterStatus} onChange={(event) => setFilterStatus(event.target.value)}>
@@ -789,6 +845,12 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
             </select></label>
             <label>Department<input value={filterDepartment} onChange={(event) => setFilterDepartment(event.target.value)} maxLength={120} /></label>
             <label>Team<input value={filterTeam} onChange={(event) => setFilterTeam(event.target.value)} maxLength={120} /></label>
+            {isRM && <label>Team Leader<select value={filterTeamLeader} onChange={event => setFilterTeamLeader(event.target.value)}>
+              <option value="">All Team Leaders</option>
+              {teamLeaderSummary?.teamLeaders.map(leader => <option key={leader.employeeId} value={leader.employeeId}>
+                {leader.name} · {leader.employeeId}{leader.archived ? " (Archived)" : !leader.active ? " (Inactive)" : ""}
+              </option>)}
+            </select></label>}
             <label>Employee ID<input value={filterEmployeeId} onChange={(event) => setFilterEmployeeId(event.target.value)} maxLength={80} /></label>
             <label>Search employee<input type="search" value={filterAttendanceSearch} maxLength={120}
               placeholder="Name, ID or email" onChange={(event) => setFilterAttendanceSearch(event.target.value)} /></label>
@@ -798,6 +860,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
               setAppliedStatus(filterStatus);
               setAppliedDepartment(filterDepartment);
               setAppliedTeam(filterTeam);
+              setAppliedTeamLeader(filterTeamLeader);
               setAppliedEmployeeId(filterEmployeeId);
               setAppliedAttendanceSearch(filterAttendanceSearch.trim());
             }}>Apply filters</button>
@@ -805,13 +868,13 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
           {roster && <><p className="muted">Attendance for {roster.date} · times shown in Asia/Kolkata
             {roster.asOf && ` · Live status updated ${formatTime.format(new Date(roster.asOf))}`}</p>
             <div className="table-wrap"><table>
-              <thead><tr><th>Employee</th><th>Department</th><th>Team</th>{isAgentManager && <th>Shift (IST)</th>}
+              <thead><tr><th>Employee</th><th>Department</th><th>Team</th>{isRM && <th>Team Leader</th>}{isAgentManager && <th>Shift (IST)</th>}
                 <th>Status</th><th>Check in</th><th>Check out</th><th>Net time</th><th>Break time</th><th>Break activity</th>
                 {canViewEmployees && <th>Details</th>}</tr></thead>
               <tbody>{roster.employees.map((row) => <tr key={row.employeeId}>
                 <td>{row.name} &middot; {row.employeeId}
                   {isAgentManager && <div className="muted">{row.designation || "Agent"} &middot; {row.email}</div>}
-                </td><td>{row.department}</td><td>{row.team}</td>
+                </td><td>{row.department}</td><td>{row.team}</td>{isRM && <td>{row.teamLeaderName ?? "Unassigned / other manager"}</td>}
                 {isAgentManager && <td>{row.shift && <>{row.shift.name}<br />{row.shift.start} &ndash; {row.shift.end}</>}</td>}
                 <td>{!row.active ? "Inactive" : attendanceLabels[row.attendanceStatus]}</td>
                 <td>{row.checkedInAt ? formatTime.format(new Date(row.checkedInAt)) : "—"}</td>

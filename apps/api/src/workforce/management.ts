@@ -175,6 +175,34 @@ export function employeeTextSearch(value: string) {
 }
 
 // Team Leaders and RMs can read attendance for agents in their assigned reporting scope.
+async function reportingTeamLeaders(actor: InstanceType<typeof Employee>) {
+  if (actor.role === "super-admin" || actor.workforceRole !== "rm") return [];
+  const leaders = await Employee.find({
+    role: "employee", workforceRole: "team-leader",
+    $or: [
+      { reportingManager: actor.employeeId },
+      { department: actor.department, team: actor.team },
+    ],
+  }).select("employeeId name department team active archived").lean();
+  if (!leaders.length) return leaders.map(leader => ({ ...leader, createdEmployeeIds: [] as string[] }));
+  const created = await AuditLog.find({
+    actorId: { $in: leaders.map(leader => leader.employeeId) },
+    action: "employee.create",
+    resourceType: "employee",
+  }).select("actorId resourceId").lean();
+  const createdByLeader = new Map<string, Set<string>>();
+  for (const entry of created) {
+    if (!entry.resourceId) continue;
+    const employeeIds = createdByLeader.get(entry.actorId) ?? new Set<string>();
+    employeeIds.add(entry.resourceId.toUpperCase());
+    createdByLeader.set(entry.actorId, employeeIds);
+  }
+  return leaders.map(leader => ({
+    ...leader,
+    createdEmployeeIds: [...(createdByLeader.get(leader.employeeId) ?? [])],
+  }));
+}
+
 export async function rosterEmployees(actor: InstanceType<typeof Employee>, scope: string) {
   if (actor.role === "super-admin") return scopedEmployees(actor, scope);
   if (actor.workforceRole === "team-leader") {
@@ -188,20 +216,20 @@ export async function rosterEmployees(actor: InstanceType<typeof Employee>, scop
   if (actor.workforceRole === "rm") {
     const [agents, leaders] = await Promise.all([
       WorkforceRole.distinct("key", { category: "agent" }),
-      Employee.find({
-        role: "employee", workforceRole: "team-leader",
-        $or: [
-          { reportingManager: actor.employeeId },
-          { department: actor.department, team: actor.team },
-        ],
-      }).select("employeeId").lean(),
+      reportingTeamLeaders(actor),
     ]);
+    const leaderIds = leaders.map(({ employeeId }) => employeeId);
+    const createdEmployeeIds = leaders.flatMap(({ createdEmployeeIds }) => createdEmployeeIds);
     return {
       archived: { $ne: true }, role: "employee" as const,
       $or: [
         { department: actor.department, team: actor.team },
         { reportingManager: actor.employeeId },
-        { reportingManager: { $in: leaders.map(({ employeeId }) => employeeId) } },
+        { reportingManager: { $in: leaderIds } },
+        { createdBy: { $in: leaderIds }, reportingManager: { $in: [null, ""] } },
+        ...(createdEmployeeIds.length ? [{
+          employeeId: { $in: createdEmployeeIds }, reportingManager: { $in: [null, ""] },
+        }] : []),
       ],
       workforceRole: { $in: ["calling-agent", ...agents, null] },
     };
@@ -273,7 +301,11 @@ function initialPassword(secret: string, employeeId: string, nonce: string) {
   return createHmac("sha256", secret).update(JSON.stringify(["nest.initial-password.v1", employeeId, nonce])).digest("base64url");
 }
 
-export async function provisionEmployee(account: Omit<z.infer<typeof employeeAccountInput>, "roleKey">, roleKey: string, secret?: string) {
+export async function provisionEmployee(
+  account: Omit<z.infer<typeof employeeAccountInput>, "roleKey"> & { createdBy?: string },
+  roleKey: string,
+  secret?: string,
+) {
   const initialPasswordNonce = secret ? randomBytes(32).toString("hex") : undefined;
   const password = secret && initialPasswordNonce
     ? initialPassword(secret, account.employeeId, initialPasswordNonce)
@@ -401,9 +433,92 @@ export function mountManagementRoutes(router: Router, secret?: string) {
     } });
   });
 
+  router.get("/management/attendance/team-leaders", requirePermission("attendance.view"), async (request, response) => {
+    const actor: InstanceType<typeof Employee> = response.locals.employee;
+    const access: WorkforceAccess = response.locals.workforceAccess;
+    if (access.roleKey !== "rm") {
+      return response.status(403).json({ error: { code: "FORBIDDEN", message: "RM reporting scope is required." } });
+    }
+    const input = z.object({ date: z.iso.date().optional() }).strict().safeParse(request.query);
+    if (!input.success) return response.status(400).json({
+      error: { code: "INVALID_FILTER", message: "Choose a valid business date." },
+    });
+    const date = input.data.date ?? businessDate(new Date(), { start: "00:00", end: "23:59" });
+    const [teamLeaders, employeeScope] = await Promise.all([
+      reportingTeamLeaders(actor),
+      rosterEmployees(actor, access.scope),
+    ]);
+    const leaderIds = teamLeaders.map(leader => leader.employeeId);
+    const grouped = await Employee.aggregate<{
+      _id: string; assigned: number; working: number; onBreak: number; checkedOut: number; notCheckedIn: number;
+    }>([
+      { $match: employeeScope },
+      { $lookup: {
+        from: Attendance.collection.name,
+        let: { employeeId: "$_id" },
+        pipeline: [{ $match: { $expr: { $and: [
+          { $eq: ["$employee", "$$employeeId"] },
+          { $eq: ["$businessDate", date] },
+        ] } } }, { $limit: 1 }, { $project: { status: 1 } }],
+        as: "dailyAttendance",
+      } },
+      { $addFields: { attendanceStatus: { $ifNull: [
+        { $arrayElemAt: ["$dailyAttendance.status", 0] }, "not-checked-in",
+      ] } } },
+      { $group: {
+        _id: { $switch: {
+          branches: [
+            { case: { $in: ["$reportingManager", leaderIds] }, then: "$reportingManager" },
+            { case: { $eq: ["$reportingManager", actor.employeeId] }, then: "__direct__" },
+            ...teamLeaders.map(leader => ({
+              case: { $and: [
+                { $eq: [{ $ifNull: ["$reportingManager", null] }, null] },
+                { $or: [
+                  { $eq: ["$createdBy", leader.employeeId] },
+                  { $in: ["$employeeId", leader.createdEmployeeIds] },
+                ] },
+              ] },
+              then: leader.employeeId,
+            })),
+          ],
+          default: "__other__",
+        } },
+        assigned: { $sum: 1 },
+        working: { $sum: { $cond: [{ $eq: ["$attendanceStatus", "working"] }, 1, 0] } },
+        onBreak: { $sum: { $cond: [{ $eq: ["$attendanceStatus", "on-break"] }, 1, 0] } },
+        checkedOut: { $sum: { $cond: [{ $eq: ["$attendanceStatus", "checked-out"] }, 1, 0] } },
+        notCheckedIn: { $sum: { $cond: [{ $eq: ["$attendanceStatus", "not-checked-in"] }, 1, 0] } },
+      } },
+    ]);
+    const counts = new Map(grouped.map(row => [row._id, row] as const));
+    const countFor = (id: string) => {
+      const row = counts.get(id);
+      return {
+        assigned: row?.assigned ?? 0, working: row?.working ?? 0, onBreak: row?.onBreak ?? 0,
+        checkedOut: row?.checkedOut ?? 0, notCheckedIn: row?.notCheckedIn ?? 0,
+      };
+    };
+    const assignments: {
+      teamLeaderId: string | null; name: string; assigned: number;
+      working: number; onBreak: number; checkedOut: number; notCheckedIn: number;
+    }[] = teamLeaders.map(leader => ({
+      teamLeaderId: leader.employeeId, name: leader.name, ...countFor(leader.employeeId),
+    }));
+    for (const [id, name] of [["__direct__", "Direct to RM"], ["__other__", "Unassigned / other manager"]] as const) {
+      if (counts.has(id)) assignments.push({ teamLeaderId: null, name, ...countFor(id) });
+    }
+    response.set("Cache-Control", "private, no-store").json({ data: {
+      date,
+      teamLeaders: teamLeaders.map(({ employeeId, name, team, active, archived }) => ({
+        employeeId, name, team, active, archived: Boolean(archived),
+      })),
+      assignments,
+    } });
+  });
+
   router.get("/management/attendance", requirePermission("attendance.view"), async (request, response) => {
     const actor: InstanceType<typeof Employee> = response.locals.employee;
-    const { scope }: WorkforceAccess = response.locals.workforceAccess;
+    const access: WorkforceAccess = response.locals.workforceAccess;
     const input = z.object({
       page: z.coerce.number().int().min(1).max(100000).default(1),
       date: z.iso.date().optional(),
@@ -411,26 +526,47 @@ export function mountManagementRoutes(router: Router, secret?: string) {
       team: z.string().trim().max(120).optional(),
       employeeId: z.string().trim().max(80).optional(),
       search: z.string().trim().max(120).optional(),
+      teamLeader: z.string().trim().min(1).max(80).optional(),
       status: z.enum(["working", "on-break", "checked-out", "not-checked-in"]).optional(),
     }).safeParse(request.query);
     if (!input.success) return response.status(400).json({ error: { code: "INVALID_FILTER", message: "Check the attendance filters and try again." } });
+    if (input.data.teamLeader && access.roleKey !== "rm") return response.status(403).json({
+      error: { code: "FORBIDDEN", message: "Only RMs can filter the roster by Team Leader." },
+    });
+    const teamLeaders = access.roleKey === "rm" ? await reportingTeamLeaders(actor) : [];
+    const teamLeaderId = input.data.teamLeader?.toUpperCase();
+    const selectedTeamLeader = teamLeaderId
+      ? teamLeaders.find(leader => leader.employeeId === teamLeaderId)
+      : undefined;
+    if (teamLeaderId && !selectedTeamLeader) {
+      return response.status(403).json({ error: { code: "FORBIDDEN", message: "That Team Leader is outside your reporting scope." } });
+    }
     const dateParts = new Intl.DateTimeFormat("en-US", {
       timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
     }).formatToParts(new Date());
     const businessDate = `${dateParts.find((part) => part.type === "year")?.value}-${dateParts.find((part) => part.type === "month")?.value}-${dateParts.find((part) => part.type === "day")?.value}`;
     const date = input.data.date ?? businessDate;
     const employeeFilters = [
-      await rosterEmployees(actor, scope),
+      await rosterEmployees(actor, access.scope),
       ...(input.data.department ? [{ department: input.data.department }] : []),
       ...(input.data.team ? [{ team: input.data.team }] : []),
       ...(input.data.employeeId ? [{ employeeId: input.data.employeeId.toUpperCase() }] : []),
       ...(input.data.search ? [employeeTextSearch(input.data.search)] : []),
+      ...(selectedTeamLeader ? [{ $or: [
+        { reportingManager: teamLeaderId },
+        { createdBy: selectedTeamLeader.employeeId, reportingManager: { $in: [null, ""] } },
+        ...(selectedTeamLeader.createdEmployeeIds.length ? [{
+          employeeId: { $in: selectedTeamLeader.createdEmployeeIds },
+          reportingManager: { $in: [null, ""] },
+        }] : []),
+      ] }] : []),
     ];
     const match = { $and: employeeFilters };
     const statusMatch = input.data.status ? { attendanceStatus: input.data.status } : {};
     const rows = await Employee.aggregate<{
       employeeId: string; name: string; department: string; team: string; active: boolean;
-      workforceRole?: string; attendanceStatus: string; checkedInAt?: Date; checkedOutAt?: Date;
+      workforceRole?: string; reportingManager?: string; createdBy?: string;
+      attendanceStatus: string; checkedInAt?: Date; checkedOutAt?: Date;
       breaks?: { category: string; startedAt: Date; endedAt?: Date | null }[];
     }>([
       { $match: match },
@@ -450,7 +586,7 @@ export function mountManagementRoutes(router: Router, secret?: string) {
       { $skip: (input.data.page - 1) * 50 },
       { $limit: 51 },
       { $project: {
-        _id: 0, employeeId: 1, name: 1, department: 1, team: 1, active: 1,
+        _id: 0, employeeId: 1, name: 1, department: 1, team: 1, active: 1, reportingManager: 1, createdBy: 1,
         workforceRole: 1, attendanceStatus: 1,
         ...(actor.workforceRole === "team-leader" || actor.workforceRole === "rm"
           ? { email: 1, shift: 1, designation: 1 } : {}),
@@ -465,6 +601,12 @@ export function mountManagementRoutes(router: Router, secret?: string) {
       hasNext: rows.length > 50,
       employees: rows.slice(0, 50).map(row => ({
         ...row,
+        ...(access.roleKey === "rm" ? {
+          teamLeaderName: (teamLeaders.find(leader => leader.employeeId === row.reportingManager) ??
+            (!row.reportingManager ? teamLeaders.find(leader =>
+              leader.employeeId === row.createdBy || leader.createdEmployeeIds.includes(row.employeeId)) : undefined))?.name ??
+            (row.reportingManager === actor.employeeId ? "Direct to RM" : "Unassigned / other manager"),
+        } : {}),
         breaks: row.breaks ?? [],
         ...(row.checkedInAt ? {
           totals: attendanceTotals({
@@ -556,7 +698,7 @@ export function mountManagementRoutes(router: Router, secret?: string) {
     });
     try {
       const credentials = await provisionEmployee({
-        ...account, reportingManager: reportingManager.employeeId ?? undefined,
+        ...account, reportingManager: reportingManager.employeeId ?? undefined, createdBy: actor.employeeId,
       }, roleKey, response.locals.employee.role === "super-admin" ? secret : undefined);
       return response.status(201).json({ data: { ...credentials, roleName: role.name } });
     } catch (error) {

@@ -121,6 +121,7 @@ test("agent leave is approved by the assigned TL and then the RM", async ({ page
 
 test("RM workforce roster shows agent attendance and break details", async ({ page }) => {
   let attendanceRequests = 0;
+  let selectedTeamLeader = "";
   await page.route("**/api/v1/**", route => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith("/auth/session")) return route.fulfill({ json: { data: {
@@ -128,12 +129,18 @@ test("RM workforce roster shows agent attendance and break details", async ({ pa
       roleKey: "rm", scope: "team", permissions: ["employee.view", "attendance.view"],
       department: "Operations", team: "Support", shift: { name: "Day", start: "09:00", end: "18:00" },
     } } });
+    if (url.pathname.endsWith("/management/attendance/team-leaders")) return route.fulfill({ json: { data: {
+      date: "2026-12-18",
+      teamLeaders: [{ employeeId: "TL1", name: "Team Lead", team: "Support", active: true, archived: false }],
+      assignments: [{ teamLeaderId: "TL1", name: "Team Lead", assigned: 4, working: 2, onBreak: 1, checkedOut: 1, notCheckedIn: 0 }],
+    } } });
     if (url.pathname.endsWith("/management/attendance")) {
       attendanceRequests += 1;
+      selectedTeamLeader = url.searchParams.get("teamLeader") ?? "";
       return route.fulfill({ json: { data: {
         date: "2026-12-18", asOf: "2026-12-18T04:30:00.000Z", hasNext: false,
         employees: [{
-          employeeId: "AGT1", name: "Test Agent", email: "agent@example.org",
+          employeeId: "AGT1", name: "Test Agent", email: "agent@example.org", teamLeaderName: "Team Lead",
           designation: "Calling Agent", department: "Operations", team: "Support", active: true,
           attendanceStatus: "on-break", checkedInAt: "2026-12-18T03:30:00.000Z",
           checkedOutAt: null, shift: { name: "Day", start: "09:00", end: "18:00" },
@@ -164,7 +171,11 @@ test("RM workforce roster shows agent attendance and break details", async ({ pa
   await page.goto("/");
   await page.getByRole("button", { name: "Workforce", exact: true }).click();
   const agentRow = page.getByRole("row").filter({ hasText: "AGT1" });
+  const assignments = page.getByRole("region", { name: "Team Leader assignment summary" });
+  await expect(assignments.getByRole("row").nth(1)).toContainText("4");
+  await expect(assignments.getByRole("row").nth(1)).toContainText("2");
   await expect(agentRow).toContainText("On break");
+  await expect(agentRow).toContainText("Team Lead");
   await expect(agentRow).toContainText("9:00");
   await expect(agentRow).toContainText("0h 55m");
   await expect(agentRow).toContainText("0h 5m");
@@ -173,6 +184,9 @@ test("RM workforce roster shows agent attendance and break details", async ({ pa
   await expect(page.getByRole("columnheader", { name: "Net time" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Break time" })).toBeVisible();
   await expect(page.getByText(/Live status updated/u)).toBeVisible();
+  await page.getByRole("combobox", { name: "Team Leader" }).selectOption("TL1");
+  await page.getByRole("button", { name: "Apply filters" }).click();
+  await expect.poll(() => selectedTeamLeader).toBe("TL1");
   await page.getByRole("button", { name: "View details", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Test Agent · AGT1" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Attendance · latest 31 days" })).toBeVisible();

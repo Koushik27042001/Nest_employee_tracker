@@ -16,6 +16,7 @@ const employeeSchema = new Schema({
   team: { type: String, required: true },
   designation: String,
   reportingManager: String,
+  createdBy: String,
   projects: { type: [String], default: [] },
   dateOfBirth: { type: String, select: false },
   joiningDate: String,
@@ -79,6 +80,7 @@ const auditSchema = new Schema({
   userAgent: String,
 }, { timestamps: true });
 auditSchema.index({ createdAt: -1 });
+auditSchema.index({ actorId: 1, action: 1, resourceType: 1, resourceId: 1 });
 export const AuditLog = model("AuditLog", auditSchema);
 
 const tokenSchema = new Schema({

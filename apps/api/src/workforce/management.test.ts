@@ -63,6 +63,12 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     return app;
   }
 
+  function mockEmployeeCreationAudit(rows: { actorId: string; resourceId?: string }[] = []) {
+    return vi.spyOn(AuditLog, "find").mockReturnValue({
+      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue(rows),
+    } as never);
+  }
+
   it("lets HR manage payroll holidays while Super Admin can only read them", async () => {
     const hr = appFor("employee", "hr");
     const superAdmin = appFor("super-admin");
@@ -172,12 +178,18 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
   });
 
   it.each(["super-admin", "hr", "floor-admin", "team-leader", "rm"])("scopes dashboard rows for %s and subtracts breaks", async role => {
-    const person = new Employee({ employeeId: "EMP1", name: "Test", department: account.department, team: account.team });
+    const person = {
+      _id: new Employee()._id, employeeId: "EMP1", name: "Test",
+      department: account.department, team: account.team,
+    };
     const query = (rows: unknown[]) => ({
       select: vi.fn().mockReturnThis(), sort: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue(rows),
     });
     const agents = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue([] as never);
     const people = vi.spyOn(Employee, "find").mockReturnValue(query([person]) as never);
+    const creationAudit = role === "rm"
+      ? mockEmployeeCreationAudit([{ actorId: "EMP1", resourceId: "AGT1" }])
+      : undefined;
     const records = vi.spyOn(Attendance, "find").mockReturnValue(query([
       { employee: person._id, businessDate: "2026-01-02", checkedInAt: new Date("2026-01-02T04:00Z"),
         checkedOutAt: new Date("2026-01-02T12:00Z"), status: "checked-out",
@@ -199,6 +211,8 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
             { department: account.department, team: account.team },
             { reportingManager: "TL001" },
             { reportingManager: { $in: ["EMP1"] } },
+            { createdBy: { $in: ["EMP1"] }, reportingManager: { $in: [null, ""] } },
+            { employeeId: { $in: ["AGT1"] }, reportingManager: { $in: [null, ""] } },
           ],
         }));
       } else {
@@ -213,6 +227,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     } finally {
       agents.mockRestore();
       people.mockRestore();
+      creationAudit?.mockRestore();
       records.mockRestore();
     }
   });
@@ -248,7 +263,9 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     try {
       await request(appFor("super-admin")).post("/admin/employees")
         .send({ ...account, reportingManager: "nest-mgt-0001" }).expect(201);
-      expect(create.mock.calls[0][0]).toMatchObject({ reportingManager: "NEST-MGT-0001" });
+      expect(create.mock.calls[0][0]).toMatchObject({
+        reportingManager: "NEST-MGT-0001", createdBy: "TL001",
+      });
     } finally {
       findOne.mockRestore();
       create.mockRestore();
@@ -377,7 +394,9 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
       await request(tl).post(path).send({ ...input, team: "Other" }).expect(403);
       await request(tl).post(path).send(input).expect(201);
       expect(create).toHaveBeenCalledOnce();
-      expect(create.mock.calls[0][0]).toMatchObject({ ...agent, reportingManager: "TL001", workforceRole: "calling-agent" });
+      expect(create.mock.calls[0][0]).toMatchObject({
+        ...agent, reportingManager: "TL001", createdBy: "TL001", workforceRole: "calling-agent",
+      });
     } finally {
       create.mockRestore();
     }
@@ -407,8 +426,9 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     const breakStartedAt = new Date(Date.now() - 20_000);
     const checkedInAt = new Date(Date.now() - 60_000);
     const leaders = vi.spyOn(Employee, "find").mockReturnValue({
-      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([{ employeeId: "TL1" }]),
+      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([{ employeeId: "TL1", name: "Team Lead" }]),
     } as never);
+    const creationAudit = mockEmployeeCreationAudit([{ actorId: "TL1", resourceId: "AGT1" }]);
     const agentRoles = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue([] as never);
     const agentAttendance = vi.spyOn(Employee, "aggregate").mockResolvedValue([{
       employeeId: "AGT1", name: "Test Agent", email: "agent@example.org",
@@ -420,7 +440,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
       const { body } = await request(rm).get("/management/attendance").expect(200);
       expect(body.data.asOf).toBeTruthy();
       expect(body.data.employees[0]).toMatchObject({
-        employeeId: "AGT1", attendanceStatus: "on-break",
+        employeeId: "AGT1", attendanceStatus: "on-break", teamLeaderName: "Team Lead",
         breaks: [{ category: "Tea Break", startedAt: breakStartedAt.toISOString(), endedAt: null }],
       });
       expect(body.data.employees[0].totals).toMatchObject({
@@ -433,6 +453,8 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
           workforceRole: { $in: ["calling-agent", null] },
           $or: expect.arrayContaining([
             { reportingManager: "TL001" }, { reportingManager: { $in: ["TL1"] } },
+            { createdBy: { $in: ["TL1"] }, reportingManager: { $in: [null, ""] } },
+            { employeeId: { $in: ["AGT1"] }, reportingManager: { $in: [null, ""] } },
           ]),
         })] },
       });
@@ -450,8 +472,99 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
       }));
     } finally {
       leaders.mockRestore();
+      creationAudit.mockRestore();
       agentRoles.mockRestore();
       agentAttendance.mockRestore();
+    }
+  });
+
+  it("returns per-Team-Leader agent totals and live attendance statuses to an RM", async () => {
+    const rm = appFor("employee", "rm");
+    const teamLeaders = [{ employeeId: "TL1", name: "Team Lead", team: "Support", active: true, archived: false }];
+    const leaderQuery = {
+      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue(teamLeaders),
+    };
+    const leaders = vi.spyOn(Employee, "find").mockReturnValue(leaderQuery as never);
+    const creationAudit = mockEmployeeCreationAudit([{ actorId: "TL1", resourceId: "AGT1" }]);
+    const agentRoles = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue([] as never);
+    const grouped = vi.spyOn(Employee, "aggregate").mockResolvedValue([
+      { _id: "TL1", assigned: 3, working: 1, onBreak: 1, checkedOut: 1, notCheckedIn: 0 },
+      { _id: "__direct__", assigned: 1, working: 0, onBreak: 0, checkedOut: 0, notCheckedIn: 1 },
+    ] as never);
+    try {
+      const { body, headers } = await request(rm)
+        .get("/management/attendance/team-leaders?date=2026-12-18").expect(200);
+      expect(body.data).toMatchObject({
+        date: "2026-12-18",
+        teamLeaders,
+        assignments: [
+          { teamLeaderId: "TL1", name: "Team Lead", assigned: 3, working: 1, onBreak: 1, checkedOut: 1, notCheckedIn: 0 },
+          { teamLeaderId: null, name: "Direct to RM", assigned: 1, working: 0, onBreak: 0, checkedOut: 0, notCheckedIn: 1 },
+        ],
+      });
+      expect(headers["cache-control"]).toContain("no-store");
+      expect(creationAudit).toHaveBeenCalledWith({
+        actorId: { $in: ["TL1"] }, action: "employee.create", resourceType: "employee",
+      });
+      expect(grouped.mock.calls[0]?.[0]?.[0]).toMatchObject({ $match: {
+        archived: { $ne: true }, role: "employee", workforceRole: { $in: ["calling-agent", null] },
+      } });
+      expect(grouped.mock.calls[0]?.[0]?.[0]).toMatchObject({ $match: {
+        $or: expect.arrayContaining([
+          { createdBy: { $in: ["TL1"] }, reportingManager: { $in: [null, ""] } },
+          { employeeId: { $in: ["AGT1"] }, reportingManager: { $in: [null, ""] } },
+        ]),
+      } });
+      expect(grouped.mock.calls[0]?.[0]?.[3]).toMatchObject({
+        $group: { _id: { $switch: { branches: expect.arrayContaining([{
+          case: { $and: [
+            { $eq: [{ $ifNull: ["$reportingManager", null] }, null] },
+            { $or: [
+              { $eq: ["$createdBy", "TL1"] },
+              { $in: ["$employeeId", ["AGT1"]] },
+            ] },
+          ] },
+          then: "TL1",
+        }]) } } },
+      });
+      expect(leaders).toHaveBeenCalledWith(expect.objectContaining({ workforceRole: "team-leader" }));
+    } finally {
+      leaders.mockRestore();
+      creationAudit.mockRestore();
+      agentRoles.mockRestore();
+      grouped.mockRestore();
+    }
+  });
+
+  it("prevents non-RMs and out-of-scope leaders from filtering agent attendance", async () => {
+    await request(appFor("employee", "team-leader"))
+      .get("/management/attendance?teamLeader=TL1").expect(403);
+    await request(appFor("employee", "team-leader"))
+      .get("/management/attendance/team-leaders").expect(403);
+
+    const rm = appFor("employee", "rm");
+    const leaderQuery = {
+      select: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue([{ employeeId: "TL1", name: "Team Lead" }]),
+    };
+    const leaders = vi.spyOn(Employee, "find").mockReturnValue(leaderQuery as never);
+    const creationAudit = mockEmployeeCreationAudit();
+    const grouped = vi.spyOn(Employee, "aggregate").mockResolvedValue([] as never);
+    const agentRoles = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue([] as never);
+    try {
+      await request(rm).get("/management/attendance?teamLeader=OTHER").expect(403);
+      expect(grouped).not.toHaveBeenCalled();
+      await request(rm).get("/management/attendance?teamLeader=TL1").expect(200);
+      expect(grouped.mock.calls[0]?.[0]?.[0]).toMatchObject({
+        $match: { $and: expect.arrayContaining([
+          { $or: expect.arrayContaining([{ reportingManager: "TL1" }]) },
+        ]) },
+      });
+    } finally {
+      leaders.mockRestore();
+      creationAudit.mockRestore();
+      grouped.mockRestore();
+      agentRoles.mockRestore();
     }
   });
 
@@ -562,6 +675,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
         { employeeId: "LEAD1", active: false, archived: true },
       ]),
     } as never);
+    const creationAudit = mockEmployeeCreationAudit();
     const roles = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue([] as never);
     const findOne = vi.spyOn(Employee, "findOne").mockReturnValue({
       select: vi.fn().mockResolvedValue(target),
@@ -593,6 +707,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
       expect(attendance).toHaveBeenCalledWith({ employee: target._id });
     } finally {
       leaders.mockRestore();
+      creationAudit.mockRestore();
       roles.mockRestore();
       findOne.mockRestore();
       attendance.mockRestore();
@@ -802,6 +917,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     const leaders = vi.spyOn(Employee, "find").mockReturnValue({
       select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue([{ employeeId: "TL1", active: false, archived: true }]),
     } as never);
+    const creationAudit = mockEmployeeCreationAudit();
     const agentRoles = vi.spyOn(WorkforceRole, "distinct").mockResolvedValue(["custom-agent"] as never);
     try {
       const query = await rosterEmployees(rm, "team");
@@ -811,6 +927,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
           { department: "Operations", team: "Support" },
           { reportingManager: "RM1" },
           { reportingManager: { $in: ["TL1"] } },
+          { createdBy: { $in: ["TL1"] }, reportingManager: { $in: [null, ""] } },
         ],
         workforceRole: { $in: ["calling-agent", "custom-agent", null] },
       });
@@ -823,6 +940,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
       });
     } finally {
       leaders.mockRestore();
+      creationAudit.mockRestore();
       agentRoles.mockRestore();
     }
   });

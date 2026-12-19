@@ -143,8 +143,11 @@ test("RM dashboard, collapsible navigation, and debounced command-palette search
   await page.getByRole("button", { name: "Dashboard", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Attendance by team" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Employee activity timeline" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Search pages or employees.*Ctrl K/ })).toBeVisible();
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await expect(page.getByRole("button", { name: "Expand sidebar" })).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByRole("button", { name: "Dashboard" })).toBeVisible();
+  await expect(page.locator(".sidebar-collapsed .sidebar nav button[title='Dashboard'] svg")).toBeVisible();
   await page.keyboard.press("Control+k");
   const palette = page.getByRole("dialog", { name: "Search and navigate" });
   const search = palette.getByLabel("Search pages and employees");
@@ -154,7 +157,11 @@ test("RM dashboard, collapsible navigation, and debounced command-palette search
   await expect.poll(() => searched).toEqual(["Agent"]);
   await palette.getByRole("button", { name: /Agent Smith/ }).click();
   await expect(page.getByRole("heading", { name: "Agent Smith · AGT1" })).toBeVisible();
-  await page.getByRole("button", { name: /Search.*Ctrl K/ }).click();
+  await expect(page.getByLabel("Search employees")).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await page.getByRole("button", { name: /Search pages or employees/ }).click();
   await page.keyboard.press("Escape");
   await expect(palette).toBeHidden();
 });

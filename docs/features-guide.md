@@ -116,7 +116,7 @@ The management dashboard navigation is assembled from the signed-in user's permi
 
 - Authorized managers can view a read-only roster for a selected business date.
 - Filters include attendance status, department, team, employee ID, and employee search; roster results are paginated.
-- Team Leaders see their assigned agents; RMs see agents in their team and agents reporting through their assigned Team Leaders, including when a Team Leader account is inactive or archived. Both can see shifts, current status, check-in/out, net time, break duration, and break activity. Today's roster refreshes automatically every 30 seconds; managers can also refresh manually. Other managers see only the rows allowed by their scope.
+- Team Leaders see their assigned agents; RMs see agents in their team and agents reporting through their assigned Team Leaders, including when a Team Leader account is inactive or archived. RMs can filter by an in-scope Team Leader and see each leader's assignment total and attendance-status counts. Both can see shifts, current status, check-in/out, net time, break duration, and break activity. Today's roster refreshes automatically every 30 seconds; managers can also refresh manually. Other managers see only the rows allowed by their scope.
 - The employee's own attendance check-in/out controls are separate from the management roster.
 
 ### Employee accounts
@@ -163,7 +163,7 @@ Built-in role permissions are defined in the API. The table summarizes the inten
 | Floor Admin | Scoped employee and attendance visibility. |
 | AM (Assistant Manager) | Scoped employee, attendance, leave, and ticket visibility. |
 | Team Leader | Team-scoped agent attendance and profile visibility, account creation for agents in the assigned team, and first-stage review of assigned agents' leave requests. |
-| RM (Reporting Manager) | Scoped agent attendance and profile visibility, including agents reporting through assigned Team Leaders; final review of agent leave requests after TL approval. |
+| RM (Reporting Manager) | Scoped agent attendance and profile visibility, including existing and new agents created by or reporting through assigned Team Leaders; final review of agent leave requests after TL approval. |
 | Collection Department | Collection records and associated reports, within department scope. |
 | Tech | Built-in management role, available for authorized account creation. |
 | Calling Agent | Personal attendance and breaks, own leave requests, and support tickets. |
