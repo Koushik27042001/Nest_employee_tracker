@@ -245,3 +245,31 @@
     transition-duration: .01ms !important;
   }
 }
+
+.website-record-grid[hidden] { display: none; }
+.website-notice { color: #135e45; background: #e1f7ed; padding: .8rem 1rem; border-radius: .65rem; }
+.blog-views { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .65rem; }
+.blog-views button {
+  display: flex; align-items: center; justify-content: space-between; gap: .35rem;
+  padding: .85rem; border: 1px solid #cfdeea; border-radius: .75rem;
+  background: #f7fafc; color: #3a526a; font-size: .85rem; font-weight: 600;
+}
+.blog-views button:hover { border-color: #4483b7; }
+.blog-views button[aria-pressed=true] { background: #173d5b; color: white; border-color: #173d5b; }
+.blog-views strong { font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+.blog-records { grid-template-columns: minmax(0,1fr); }
+.blog-records .website-record { border-left: 4px solid #b6cede; }
+.blog-records .website-record:has(.website-status-approved) { border-left-color: #31946d; }
+.blog-records .website-record:has(.website-status-pending) { border-left-color: #d59224; }
+.blog-records .website-record:has(.website-status-rejected) { border-left-color: #bf5151; }
+.blog-records .website-record-heading h4 { font-size: 1.12rem; }
+.blog-records .website-record-actions { justify-content: flex-start; align-items: center; }
+.blog-records .website-field-list:empty { display: none; }
+.blog-preview summary, .blog-edit summary { color: #19587a; font-size: .88rem; font-weight: 700; cursor: pointer; }
+.blog-edit label, .blog-preview p { margin-top: .75rem; }
+.blog-preview p { max-height: 26rem; overflow-y: auto; }
+.website-search:focus-within { outline: 2px solid #3279a9; }
+@media (max-width: 52rem) {
+  .blog-views { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .blog-views button { padding: .6rem; flex-wrap: wrap; }
+}

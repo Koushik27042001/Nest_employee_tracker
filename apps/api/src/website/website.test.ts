@@ -106,12 +106,31 @@ it("allows organization managers to draft and moderate with session CSRF and rev
   const draft = { kind:"blogs",fields:{title:"News",body:"A new article"} };
   await request(app).post(base+"admin").set(headers).send(draft).expect(201);
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ history:[{ actor:"EDITOR",action:"created" }] }));
+  const current = vi.spyOn(WebsiteRecord, "findOne").mockResolvedValue(new WebsiteRecord(draft));
   const patch = vi.spyOn(WebsiteRecord,"findOneAndUpdate").mockResolvedValueOnce(new WebsiteRecord(draft)).mockResolvedValueOnce(null);
   const change = { revision:0,status:"approved",note:"Checked" };
   const url = base+"admin/"+id;
   await request(app).patch(url).set(headers).send(change).expect(200);
   expect(patch).toHaveBeenCalledWith({ _id:id,revision:0 },expect.objectContaining({ $inc:{revision:1} }),expect.anything());
   await request(app).patch(url).set(headers).send({ ...change,status:"rejected" }).expect(409);
+
+  current.mockResolvedValue(new WebsiteRecord({ ...draft, ...change, revision: 1 }));
+  await request(app).patch(url).set(headers).send({ ...change, revision: 1, fields: draft.fields }).expect(200);
+  expect(patch).toHaveBeenCalledTimes(2);
+  patch.mockResolvedValueOnce(new WebsiteRecord({ ...draft, ...change, revision: 2 }));
+  await request(app).patch(url).set(headers).send({ ...change, revision: 1, note: "Updated note" }).expect(200);
+  expect(patch).toHaveBeenLastCalledWith({ _id: id, revision: 1 }, expect.objectContaining({
+    $push: { history: { actor: "EDITOR", action: "edited note" } },
+  }), expect.anything());
+
+  current.mockResolvedValueOnce(new WebsiteRecord({ kind: "testimonials", fields: { publishConsent: false } }));
+  await request(app).patch(url).set(headers).send(change).expect(400);
+  const find = vi.spyOn(WebsiteRecord, "find").mockReturnValue({
+    sort: vi.fn().mockReturnThis(), skip: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), lean: async () => [],
+  } as never);
+  await request(app).get(base+"admin").query({ kind: "blogs", page: 1, status: "approved", search: "a.b" }).set(headers).expect(200);
+  expect(find).toHaveBeenCalledWith({ kind: "blogs", status: "approved", "fields.title": { $regex: "a\\.b", $options: "i" } });
+  await request(app).get(base+"admin?kind=blogs&page=1&status=draft").set(headers).expect(400);
 });
 
 it("only lists approved public reviews with consent and excludes internal fields", async () => {

@@ -1,9 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, apiUrl, message } from "./api";
 import "./website.css";
 
 const path = "/website/admin";
+const blogViews = [
+  { id: "", label: "All posts" },
+  { id: "pending", label: "Drafts" },
+  { id: "approved", label: "Published" },
+  { id: "rejected", label: "Rejected" },
+];
 const publications = ["vacancies", "blogs", "content"];
 const sections = [
   { id: "overview", label: "Overview" },
@@ -45,6 +51,15 @@ function recordTitle(row: WebsiteRow) {
 
 function fieldLabel(value: string) {
   return value.replace(/([a-z])([A-Z])/gu, "$1 $2").replace(/^./u, letter => letter.toUpperCase());
+}
+
+function auditLabel(history: NonNullable<WebsiteRow["history"]>, index: number) {
+  const action = history[index].action;
+  // Earlier versions recorded the current status on every save.
+  if (action === "updated / approved" && history[index - 1]?.action === action) {
+    return "Saved while already approved";
+  }
+  return action;
 }
 
 function fieldValue(value: unknown) {
@@ -131,7 +146,7 @@ export function Website() {
 
     {section === "overview"
       ? <Overview summary={summary} onOpen={setSection} />
-      : <Records key={section} kind={section} onUpdated={() => refresh(value => value + 1)} />}
+      : <Records key={section} kind={section} summary={summary} revision={revision} onUpdated={() => refresh(value => value + 1)} />}
   </section>;
 }
 
@@ -173,10 +188,14 @@ function Overview({ summary, onOpen }: { summary: Summary | null; onOpen: (secti
   </div>;
 }
 
-function Records({ kind, onUpdated }: { kind: string; onUpdated: () => void }) {
+function Records({ kind, summary, revision, onUpdated }: { kind: string; summary: Summary | null; revision: number; onUpdated: () => void }) {
   const [page, go] = useState(1);
-  const [revision, refresh] = useState(0);
+  const isBlog = kind === "blogs";
+  const [filter, setFilter] = useState("");
+  const [notice, setNotice] = useState("");
+  const saving = useRef(false);
   const [rows, setRows] = useState<WebsiteRow[]>([]);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
@@ -184,24 +203,38 @@ function Records({ kind, onUpdated }: { kind: string; onUpdated: () => void }) {
   const publication = publications.includes(kind);
   const privateFeedback = kind === "reviews";
   const title = sections.find(item => item.id === kind)?.label ?? fieldLabel(kind);
+  const titleSearch = isBlog ? search.trim() : "";
   const visibleRows = useMemo(() => {
+    if (isBlog) return rows.filter(row => !filter || row.status === filter);
     const query = search.trim().toLowerCase();
     return query ? rows.filter(row => JSON.stringify(row.fields).toLowerCase().includes(query)) : rows;
-  }, [rows, search]);
+  }, [rows, search, isBlog, filter]);
 
   useEffect(() => {
     let active = true;
-    setBusy(true);
+    setLoading(true);
     setError("");
-    api<WebsiteRow[]>(`${path}?kind=${encodeURIComponent(kind)}&page=${page}`)
-      .then(data => { if (active) setRows(data); })
-      .catch(cause => { if (active) setError(message(cause)); })
-      .finally(() => { if (active) setBusy(false); });
-    return () => { active = false; };
-  }, [kind, page, revision]);
+    const params = new URLSearchParams({ kind, page: String(page) });
+    if (filter) params.set("status", filter);
+    if (titleSearch) params.set("search", titleSearch);
+    const timer = window.setTimeout(() => {
+      api<WebsiteRow[]>(path + "?" + params)
+        .then(data => {
+          if (!active) return;
+          setRows(data);
+          if (!data.length && page > 1) go(page - 1);
+        })
+        .catch(cause => { if (active) { setRows([]); setError(message(cause)); } })
+        .finally(() => { if (active) setLoading(false); });
+    }, titleSearch ? 250 : 0);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [kind, page, revision, filter, titleSearch]);
 
   async function createDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving.current) return;
+    saving.current = true;
+    setNotice("");
     const form = event.currentTarget;
     const values = new FormData(form);
     setBusy(true);
@@ -215,53 +248,51 @@ function Records({ kind, onUpdated }: { kind: string; onUpdated: () => void }) {
       form.reset();
       setCreating(false);
       go(1);
-      refresh(value => value + 1);
+      setFilter(isBlog ? "pending" : "");
+      setSearch("");
+      setNotice("Draft saved.");
       onUpdated();
     } catch (cause) {
       setError(message(cause));
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   }
 
   async function updateRecord(event: FormEvent<HTMLFormElement>, row: WebsiteRow) {
     event.preventDefault();
+    if (saving.current || loading) return;
+    const button = (event.nativeEvent as SubmitEvent).submitter;
+    const status = button instanceof HTMLButtonElement && button.value ? button.value : row.status;
     const values = new FormData(event.currentTarget);
     const fields = publication
-      ? { title: String(values.get("title") ?? ""), body: String(values.get("body") ?? "") }
+      ? { title: String(values.get("title") ?? "").trim(), body: String(values.get("body") ?? "").trim() }
       : undefined;
-    setBusy(true);
-    setError("");
-    try {
-      const { token } = await api<{ token: string }>("/auth/csrf-token");
-      await api(`${path}/${row._id}`, {
-        ...(fields ? { fields } : {}),
-        status: String(values.get("status") ?? row.status),
-        note: String(values.get("note") ?? ""),
-        revision: row.revision,
-      }, token, "PATCH");
-      refresh(value => value + 1);
-      onUpdated();
-    } catch (cause) {
-      setError(message(cause));
-    } finally {
-      setBusy(false);
+    const note = String(values.get("note") ?? "").trim();
+    const changed = fields && (fields.title !== row.fields.title || fields.body !== row.fields.body);
+    if (status === row.status && !changed && note === (row.note ?? "")) {
+      setNotice("No changes to save.");
+      return;
     }
-  }
-
-  async function moderate(row: WebsiteRow, status: "approved" | "rejected") {
+    saving.current = true;
     setBusy(true);
+    setNotice("");
     setError("");
     try {
       const { token } = await api<{ token: string }>("/auth/csrf-token");
-      await api(`${path}/${row._id}`, {
-        status, note: row.note ?? "", revision: row.revision,
+      const saved = await api<WebsiteRow>(path + "/" + row._id, {
+        ...(fields ? { fields } : {}), status, note, revision: row.revision,
       }, token, "PATCH");
-      refresh(value => value + 1);
+      setRows(previous => previous.map(item => item._id === saved._id ? saved : item));
+      setNotice(saved.status === row.status ? "Changes saved." :
+        publication && saved.status === "approved" ? "Published." :
+        publication && saved.status === "pending" ? "Moved to drafts." : "Status updated.");
       onUpdated();
     } catch (cause) {
       setError(message(cause));
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   }
@@ -270,7 +301,7 @@ function Records({ kind, onUpdated }: { kind: string; onUpdated: () => void }) {
     <header className="website-records-header">
       <div>
         <span className="website-eyebrow website-eyebrow-dark">CONTENT WORKSPACE</span>
-        <h3>{title}</h3>
+        <h3>{isBlog ? "Blog management" : title}</h3>
         <p>{privateFeedback
           ? "Audited employee-linked feedback is visible only to the employee; it is not published publicly."
           : kind === "testimonials"
@@ -284,15 +315,24 @@ function Records({ kind, onUpdated }: { kind: string; onUpdated: () => void }) {
       <div className="website-record-tools">
         <label className="website-search">
           <span aria-hidden="true">⌕</span>
-          <input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search this page" />
+          <input type="search" value={search} aria-label={isBlog ? "Search blog titles" : "Search this page"}
+            maxLength={120} onChange={event => { setSearch(event.target.value); go(1); setNotice(""); }}
+            placeholder={isBlog ? "Search all blog titles" : "Search this page"} />
         </label>
-        <button className="secondary" type="button" disabled={busy} onClick={() => refresh(value => value + 1)}>Refresh</button>
+        <button className="secondary" type="button" disabled={busy || loading} onClick={onUpdated}>Refresh</button>
         {publication && <button className="primary" type="button" onClick={() => setCreating(value => !value)}>
           {creating ? "Close editor" : "+ Create draft"}
         </button>}
       </div>
     </header>
 
+    {isBlog && <div className="blog-views" role="group" aria-label="Blog status">
+      {blogViews.map(view => <button type="button" key={view.id} aria-pressed={filter === view.id}
+        disabled={busy} onClick={() => { setFilter(view.id); go(1); setNotice(""); }}>
+        {view.label}<strong>{summary ? count(summary, "blogs", view.id) : "—"}</strong>
+      </button>)}
+    </div>}
+    {notice && <p className="website-notice" role="status">{notice}</p>}
     {publication && creating && <form className="website-editor website-create" onSubmit={event => void createDraft(event)}>
       <h4>New draft</h4>
       <label>Title<input name="title" maxLength={120} required /></label>
@@ -301,22 +341,25 @@ function Records({ kind, onUpdated }: { kind: string; onUpdated: () => void }) {
     </form>}
 
     {error && <p className="error" role="alert">{error}</p>}
-    {busy && !rows.length && <div className="website-loading" role="status">Loading {title.toLowerCase()}…</div>}
-    {!busy && !visibleRows.length && !error && <div className="website-empty">
+    {loading && <div className="website-loading" role="status">Loading {title.toLowerCase()}…</div>}
+    {!loading && !busy && !visibleRows.length && !error && <div className="website-empty">
       <span aria-hidden="true">{kind === "enquiries" ? "✉" : kind === "testimonials" || privateFeedback ? "✦" : "▤"}</span>
-      <h4>{search ? "No matching records" : `No ${title.toLowerCase()} yet`}</h4>
+      <h4>{search ? "No matching records" : isBlog && filter
+        ? `No ${filter === "pending" ? "drafts" : filter === "approved" ? "published posts" : "rejected posts"}`
+        : `No ${title.toLowerCase()} yet`}</h4>
       <p>{search ? "Try another search term." : publication ? "Create a draft when you’re ready to update the website." : "New submissions will appear here."}</p>
     </div>}
 
-    <div className="website-record-grid">
+    <div className={isBlog ? "website-record-grid blog-records" : "website-record-grid"} hidden={loading}>
       {visibleRows.map(row => {
         const consent = row.fields.publishConsent === true;
-        const canPublishReview = kind === "testimonials" && consent && row.status !== "approved";
-        const canApprovePrivate = privateFeedback && row.status === "pending";
+        const canApprove = row.status !== "approved" && (kind !== "testimonials" || consent);
+        const statusLabel = publication && row.status === "approved" ? "Published"
+          : publication && row.status === "pending" ? "Draft" : fieldLabel(row.status);
         return <article className="website-record" key={`${row._id}:${row.revision}`}>
           <header className="website-record-heading">
             <div>
-              <span className={`website-status website-status-${row.status}`}>{fieldLabel(row.status)}</span>
+              <span className={`website-status website-status-${row.status}`}>{statusLabel}</span>
               <h4>{recordTitle(row)}</h4>
               <time dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString("en-IN", {
                 dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata",
@@ -336,35 +379,40 @@ function Records({ kind, onUpdated }: { kind: string; onUpdated: () => void }) {
               <div key={key}><dt>{fieldLabel(key)}</dt><dd>{fieldValue(value)}</dd></div>
             ))}
           </dl>
-          {typeof row.fields.body === "string" && <p className="website-record-body">{row.fields.body}</p>}
+          {typeof row.fields.body === "string" && (isBlog
+            ? <details className="blog-preview"><summary>Preview article · {row.fields.body.trim().split(/\s+/u).length} words</summary>
+                <p className="website-record-body">{row.fields.body}</p></details>
+            : <p className="website-record-body">{row.fields.body}</p>)}
           {row.fields.hasResume === true && <a className="website-resume-link" href={apiUrl(`${path}/${row._id}/resume`)}>Download resume</a>}
 
           <form className="website-editor" onSubmit={event => void updateRecord(event, row)}>
-            {publication && <>
+            {isBlog && <details className="blog-edit"><summary>Edit post</summary>
+              <label>Title<input name="title" maxLength={120} defaultValue={String(row.fields.title ?? "")} required /></label>
+              <label>Article body<textarea name="body" rows={12} maxLength={12000} defaultValue={String(row.fields.body ?? "")} required /></label>
+            </details>}
+            {publication && !isBlog && <>
               <label>Title<input name="title" maxLength={120} defaultValue={String(row.fields.title ?? "")} required /></label>
               <label>Article body<textarea name="body" rows={5} maxLength={12000} defaultValue={String(row.fields.body ?? "")} required /></label>
             </>}
             <label>Admin audit note<textarea name="note" rows={2} maxLength={2000} defaultValue={row.note ?? ""} placeholder="Record your review or follow-up" /></label>
             <div className="website-record-actions">
-              <label>Status<select name="status" defaultValue={row.status}>
-                <option value="pending">Pending</option>
-                <option value="approved">Approved</option>
-                <option value="rejected">Rejected</option>
-              </select></label>
-              <button className="secondary" disabled={busy}>Save review</button>
+              <button className="secondary" type="submit" disabled={busy || loading}>
+                {publication && row.status === "approved" ? "Save published changes" : publication ? "Save changes" : "Save note"}
+              </button>
+              {canApprove && <button className="primary" type="submit" value="approved" disabled={busy || loading}>
+                {publication || kind === "testimonials" ? "Approve & publish" : privateFeedback ? "Approve for employee" : "Approve"}
+              </button>}
+              {row.status !== "pending" && <button className="secondary" type="submit" value="pending" disabled={busy || loading}>
+                {publication ? "Move to draft" : "Return to pending"}
+              </button>}
+              {row.status !== "rejected" && <button className="website-reject" type="submit" value="rejected" disabled={busy || loading}>Reject</button>}
             </div>
-            {(canPublishReview || canApprovePrivate) && <button className="primary website-approve" type="button" disabled={busy}
-              onClick={() => void moderate(row, "approved")}>
-              {canPublishReview ? "Approve & publish" : "Approve for employee"}
-            </button>}
-            {row.status !== "rejected" && <button className="website-reject" type="button" disabled={busy}
-              onClick={() => void moderate(row, "rejected")}>Reject</button>}
           </form>
 
           {row.history?.length ? <details className="website-audit-history">
             <summary>Audit history · {row.history.length}</summary>
-            {row.history.map((item, index) => <p key={`${item.at}:${index}`}>
-              {new Date(item.at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} · {item.actor} · {item.action}
+            {row.history.map((item, index, history) => <p key={`${item.at}:${index}`}>
+              {new Date(item.at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} · {item.actor} · {auditLabel(history, index)}
             </p>)}
           </details> : null}
         </article>;
@@ -374,8 +422,8 @@ function Records({ kind, onUpdated }: { kind: string; onUpdated: () => void }) {
     <footer className="website-pagination">
       <span>Page {page}</span>
       <div>
-        <button className="secondary" type="button" disabled={busy || page === 1} onClick={() => go(value => value - 1)}>Previous</button>
-        <button className="secondary" type="button" disabled={busy || rows.length < 20} onClick={() => go(value => value + 1)}>Next</button>
+        <button className="secondary" type="button" disabled={busy || loading || page === 1} onClick={() => go(value => value - 1)}>Previous</button>
+        <button className="secondary" type="button" disabled={busy || loading || rows.length < 20} onClick={() => go(value => value + 1)}>Next</button>
       </div>
     </footer>
   </section>;

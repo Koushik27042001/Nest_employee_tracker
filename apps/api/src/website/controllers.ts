@@ -2,6 +2,7 @@ import type { RequestHandler } from "express";
 import { z } from "zod";
 import { article, kinds, publications, WebsiteRecord } from "./models.ts";
 
+const recordStatus = z.enum(["pending", "approved", "rejected"]);
 const published = (kind: string) => publications.some(value => value === kind);
 const id = z.string().regex(/^[a-f0-9]{24}$/);
 const invalid = { error: { message: "Check the submitted fields and try again." } };
@@ -21,10 +22,17 @@ export const feed: RequestHandler = async (req,res) => {
 };
 
 export const list: RequestHandler = async (req,res) => {
-  const query = z.object({ kind: z.enum(kinds), page: z.coerce.number().int().min(1).max(100000) }).safeParse(req.query);
+  const query = z.object({
+    kind: z.enum(kinds), page: z.coerce.number().int().min(1).max(100000),
+    status: recordStatus.optional(), search: z.string().trim().max(120).optional(),
+  }).safeParse(req.query);
   if (!query.success) return res.status(400).json(invalid);
-  const { kind, page } = query.data;
-  const data = await WebsiteRecord.find({ kind }).sort({ _id: -1 }).skip((page-1)*20).limit(20).lean();
+  const { kind, page, status, search } = query.data;
+  const filter = {
+    kind, ...(status ? { status } : {}),
+    ...(kind === "blogs" && search ? { "fields.title": { $regex: search.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), $options: "i" } } : {}),
+  };
+  const data = await WebsiteRecord.find(filter).sort({ _id: -1 }).skip((page-1)*20).limit(20).lean();
   res.json({ data });
 };
 
@@ -51,17 +59,28 @@ export const create: RequestHandler = async (req,res) => {
 };
 
 export const update: RequestHandler = async (req,res) => {
-  const input = z.strictObject({ revision: z.number().int().nonnegative(), status: z.enum(["pending","approved","rejected"]),
+  const input = z.strictObject({ revision: z.number().int().nonnegative(), status: recordStatus,
     note: z.string().trim().max(2000), fields: article.optional() }).safeParse(req.body);
   if (!input.success || !id.safeParse(req.params.id).success) return res.status(400).json(invalid);
   const { revision, ...changes } = input.data;
-  const data = await WebsiteRecord.findOneAndUpdate({
-    _id: req.params.id, revision, ...(changes.fields ? { kind: { $in: publications } } : {}),
-  }, {
+  const filter = { _id: req.params.id, revision, ...(changes.fields ? { kind: { $in: publications } } : {}) };
+  const current = await WebsiteRecord.findOne(filter);
+  const conflict = { error: { message: "Record changed or unavailable. Refresh and retry." } };
+  if (!current) return res.status(409).json(conflict);
+  const statusChanged = current.status !== changes.status;
+  if (statusChanged && changes.status === "approved" && current.kind === "testimonials" && current.fields.publishConsent !== true) {
+    return res.status(400).json({ error: { message: "Public consent is required to publish this testimonial." } });
+  }
+  const contentChanged = changes.fields && (current.fields.title !== changes.fields.title || current.fields.body !== changes.fields.body);
+  if (!statusChanged && !contentChanged && (current.note ?? "") === changes.note) {
+    return res.json({ data: current });
+  }
+  const action = statusChanged ? "updated / " + changes.status : contentChanged ? "edited content" : "edited note";
+  const data = await WebsiteRecord.findOneAndUpdate(filter, {
     $set: changes, $inc: { revision: 1 },
-    $push: { history: { actor: res.locals.employee.employeeId, action: "updated / " + changes.status } },
+    $push: { history: { actor: res.locals.employee.employeeId, action } },
   }, { returnDocument: "after" });
-  if (!data) return res.status(409).json({ error: { message: "Record changed or unavailable. Refresh and retry." } });
+  if (!data) return res.status(409).json(conflict);
   res.json({ data });
 };
 
