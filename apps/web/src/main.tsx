@@ -2,7 +2,8 @@ import { Christmas } from "./christmas";
 import { StrictMode, useEffect, useState, useRef, useCallback } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { api, ApiError, message } from "./api";
+import { api, apiUrl, ApiError, message } from "./api";
+import "./aegis.js";
 import type { Employee } from "./api";
 import { EmployeeAvatar, EmployeeProfile } from "./employee-profile";
 import { useEarlyExit } from "./early-exit";
@@ -442,7 +443,7 @@ function Workspace({ attendanceOnly, onManagement, employee, onLogout, onProfile
         if (item === "Support tickets") return can(employee, "ticket.create") || can(employee, "ticket.view");
         return true;
       }).map((item) => (
-        <button key={item} className={page === item ? "selected" : ""} aria-current={page === item ? "page" : undefined}
+        <button key={item} data-aegis-page={item} className={page === item ? "selected" : ""} aria-current={page === item ? "page" : undefined}
           onClick={() => setPage(item)}>
           <svg viewBox="0 0 24 24" aria-hidden="true">{icons[item]}</svg>{item}
         </button>
@@ -555,6 +556,15 @@ function AuthenticatedApp() {
     });
     return () => { current = false; };
   }, [attempt]);
+
+  const identity = employee?.employeeId;
+  useEffect(() => {
+    const assistant = document.createElement("nest-aegis");
+    assistant.setAttribute("endpoint", apiUrl("/aegis"));
+    assistant.setAttribute("surface", identity ? "portal" : "login");
+    document.body.append(assistant);
+    return () => assistant.remove();
+  }, [identity]);
 
   // An empty root keeps the startup indicator in index.html visible.
   if (employee === undefined && !error) return null;

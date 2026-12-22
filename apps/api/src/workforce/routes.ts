@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { aegisRoutes } from "../aegis.ts";
 import { myReviews } from "../website/controllers.ts";
 import { publicRoutes, adminRoutes } from "../website/routes.ts";
 import bcrypt from "bcrypt";
@@ -115,6 +116,8 @@ export function workforceRoutes(options: {
     next();
   });
   router.use(sharedRateLimit("api-source", 2400, 60_000, "Too many requests. Wait a moment and try again."));
+  router.use("/website/public/aegis", aegisRoutes("website", options.websiteOrigin ?? "https://nestindia.net"));
+  router.use("/aegis", aegisRoutes("portal", options.origin));
   router.use("/website/public", publicRoutes(options.websiteOrigin ?? "https://nestindia.net"));
   router.use(json({ limit: "64kb" }));
   router.use(async (request, response, next) => {

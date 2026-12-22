@@ -1,0 +1,60 @@
+// Public guidance only. Keep these excerpts in sync with the site and docs/features-guide.md.
+export type Surface = "website" | "portal";
+export type Guide = { id: string; title: string; keywords: string; text: string; href?: string };
+function site(id: string, title: string, keywords: string, text: string, href = "services.html#" + id): Guide {
+  return { id, title, keywords, text, href };
+}
+function portal(id: string, title: string, keywords: string, text: string): Guide {
+  return { id, title, keywords, text };
+}
+
+const website = [
+  site("services", "NEST India services", "offer offerings products company nest india overview solutions do provide", "NEST India is based in Kolkata. Explore outsourcing, staffing, compliance, software, telecom and research under Our Services. For a project discussion, use Contact Us.", "services.html"),
+  site("business-support", "Business process outsourcing", "bpo outsourcing outsource operations", "NEST handles data management, document processing, AI annotation and customer support. Choose a service under Business support or send an enquiry describing your workflow."),
+  site("data-entry", "Data entry and management", "database validation records spreadsheets digitize", "NEST can enter, validate and organize records into structured databases. Describe the input format and desired output in a business enquiry."),
+  site("document-processing", "Document processing", "pdf excel ocr scans scanned conversion convert digitisation", "Use PDF to Excel, OCR & Document Processing for extracting structured data from scanned or digital documents. For an estimate, share the page volume and output format through Contact Us."),
+  site("image-annotation", "Image annotation and data labelling", "labeling labels ai ml training datasets machine learning", "NEST prepares and reviews labelled training datasets. In your enquiry, describe the image types, label categories and review requirements."),
+  site("customer-support", "Customer and web tech support", "helpdesk technical assistance calls bpo", "NEST provides customer assistance and web technical support. Tell the team which channels and types of enquiries you need covered."),
+  site("workforce", "Staffing and recruitment", "staff hiring recruitment temporary permanent staffing agencies hr outsourcing", "NEST supports temporary staffing, permanent recruitment and payroll. For a hiring enquiry, include the roles, locations and approximate team size."),
+  site("payroll-management", "Payroll management", "salaries salary deductions payroll benefits", "NEST supports payroll processing, benefits and deductions. For business support, describe your payroll needs through Contact Us."),
+  site("compliance", "Industrial and labour compliance", "law legal factory labour labor compliance statutory hr mining", "Explore corporate, labour and industrial compliance services. Contact the team with your industry and location for case-specific guidance."),
+  site("web", "Web development", "website websites development design build", "NEST builds responsive websites and web applications. Share your goals, target audience and required features in a project enquiry."),
+  site("apps", "Mobile application development", "app apps android ios mobile", "NEST builds mobile applications for customers, employees and operational teams. Describe the users and main tasks in a project enquiry."),
+  site("software", "Custom software", "hrms automation dashboard workflow systems", "NEST develops custom software including HR management systems, payroll and workflow automation. Describe the process you want to improve in an enquiry."),
+  site("telecom", "Telecom implementation", "network tower infrastructure telecommunications installation", "NEST supports site planning, installation, equipment integration, testing, commissioning and telecom operations."),
+  site("research", "Market research and data collection", "survey surveys cati capi telephone interviews field", "NEST supports computer-assisted telephone interviews (CATI) and in-person field interviews (CAPI) for structured data collection."),
+  site("contact", "Contact NEST India", "quote quotation contact cost pricing prices price enquiry inquiry email phone call sales address location office kolkata", "Use the enquiry form or email business@nestindia.net. You can call +91 90070 09361. The Kolkata office is at MRAJ Premier Building, 4th Floor, EN 37, Salt Lake Sector 5. Ask the team for a quote based on your scope.", "contact.html#enquiry"),
+  site("careers", "Careers", "jobs openings vacancy vacancies resume cv internship apply career", "Open Careers to review opportunities and submit your application and resume using the application form.", "careers.html"),
+  site("portal", "Employee portal", "login sign password workforce employee attendance payslip leave", "Open the staff portal to sign in with your employee ID or registered email. For password recovery use the sign-in screen.", "staff.html")
+];
+
+const workforce = [
+  portal("login", "Sign in", "login log password reset forgot forgotten recover access account", "Sign in with your employee ID or registered email and password. If you forgot your password, use the recovery link on the sign-in screen. For account access issues, contact your administrator."),
+  portal("overview", "Overview", "dashboard shift team department time today hours", "Open Overview for your assigned shift, team, attendance status, net working time and breaks. Times are shown in IST."),
+  portal("attendance", "My attendance", "check clock checkin checkout punch history early working hours", "Use the attendance controls in your workspace to check in or out. An early check-out requires a reason. Open My attendance to review dates, status and net time, which excludes breaks."),
+  portal("breaks", "My breaks", "break pause lunch resume timer", "Start a break from the attendance controls by choosing a category. End it when you return. Open My breaks for dates, categories and durations."),
+  portal("payslips", "My payslips", "payslip salary payroll slip pdf print download payslips", "Open My payslips, choose the pay month and open the issued payslip. Use Print and choose Save as PDF to download it. If it is missing, check with HR whether it has been issued."),
+  portal("leave", "Leave requests", "apply request vacation holiday sick approval status pending submit timeoff", "Open Leave requests, select the type and dates, enter a reason, attach a file if needed and submit. Track status there. Avoid overlap with pending or approved requests. If the option is missing, check your permissions with HR."),
+  portal("tickets", "Support tickets", "ticket issue problem report raise support complaint helpdesk", "Open Support tickets, enter a title, category and description, then submit. Add an attachment or mark it confidential if needed. Return to Support tickets to track progress."),
+  portal("profile", "My profile", "photo mobile email update change details emergency manager contact", "Open My profile to update your personal email, mobile number, emergency contact or profile photo. Use JPEG, PNG or WebP up to 2 MB for photos. Your reporting manager and assigned shift are also shown here."),
+  portal("management", "Management dashboard", "permissions management roles admin dashboard directory hr roster", "Authorized managers can open the Management dashboard for employee and team tools. Available sections depend on your role and scope. Contact your administrator about missing permissions.")
+];
+
+const stop = new Set("i me my we our your you a an the this it to in of for what where who is are can do how with and or on please help need get want about from show tell does that could would should".split(" "));
+function words(text: string) {
+  return [...new Set(text.toLowerCase().match(/[a-z0-9]+/g))].filter(w => w.length > 1 && !stop.has(w));
+}
+
+export function retrieve(surface: Surface, question: string, previous?: string) {
+  const docs = surface === "portal" ? workforce : website;
+  const query = words(question);
+  const followUp = /\b(it|that|these|those|this|more|next|also|details|them)\b/i.test(question);
+  return docs.map(doc => {
+    const title = words(doc.title);
+    const tags = words(doc.keywords);
+    const body = words(doc.text);
+    let score = query.reduce((sum, w) => sum + (title.includes(w) ? 5 : tags.includes(w) ? 4 : body.includes(w) ? 1 : 0), 0);
+    if (followUp && doc.id === previous) score += 4;
+    return { doc, score };
+  }).filter(row => row.score >= 4).sort((a,b) => b.score - a.score).slice(0, 2).map(row => row.doc);
+}

@@ -22,6 +22,10 @@ services:
         value: https://portal.nestindia.net
       - key: WEBSITE_ORIGIN
         value: https://nestindia.net
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.6-flash
       - key: TURNSTILE_SECRET
         sync: false
       - key: WEBSITE_REVIEW_EMPLOYEES
