@@ -14,9 +14,20 @@ Aegis answers public questions about NEST India and gives general instructions f
 
 The widget sends a question and optional previous topic ID without cookies to `POST /api/v1/website/public/aegis` or `POST /api/v1/aegis`. The server checks origin, input and a shared rate limit of 12 questions per minute per IP per surface. MongoDB stores rate counters. These routes do not read personnel data or perform account actions.
 
-The service ranks titles, keywords and guide text by word overlap, with a topic boost for follow-ups. It sends the question and up to two retrieved excerpts to Gemini. The server supplies the source links separately. The widget renders answers as text and opens only existing portal navigation buttons. Aegis keeps the visible conversation in page memory and does not save chat transcripts to the application database. Google may process questions under the configured project's terms. The sensitive-pattern filter is best effort. Do not enter private data.
+The service ranks titles, keywords and guide text by word overlap, with a topic boost for follow-ups. It sends the question, the previous topic title and the small public guide collection for that surface to Gemini, with retrieved excerpts first. This allows paraphrases and questions in other languages to reach the model even without a keyword match. The server checks the returned guide IDs and supplies the source links separately. The widget renders answers as text and opens only existing portal navigation buttons. Aegis keeps the visible conversation in page memory and does not save chat transcripts to the application database. Google may process questions under the configured project's terms. The sensitive-pattern filter is best effort. Do not enter private data.
 
-Unmatched questions get a scope reminder. Missing keys, likely sensitive inputs, unsupported model responses and provider errors use local guidance. The guide fallback still requires the NEST API and its rate-limit store. If the API is unavailable, check the configured origin, readiness and deployment before retrying.
+Ambiguous questions can receive a clarification. Missing keys, likely sensitive inputs, unsupported model responses and provider errors use local guidance. The guide fallback still requires the NEST API and its rate-limit store. If the API is unavailable, check the configured origin, readiness and deployment before retrying.
+
+## Diagnosing guide-only responses
+
+Search API logs for ?Aegis generation unavailable?. The events omit prompts, keys and response bodies.
+
+- For missing_key, check GEMINI_API_KEY on the running API service. GOOGLE_API_KEY is also accepted when GEMINI_API_KEY is empty.
+- For access_denied or provider_http, check the HTTP status and the project?s key restrictions and API access. For model_unavailable, verify GEMINI_MODEL for the project.
+- For quota_or_rate_limit, review provider usage and quota. For timeout or network_error, check outbound connectivity and latency.
+- For invalid_source, incomplete_response, invalid_json or invalid_answer, review the model?s structured response support. Aegis returns local guidance when the result cannot be validated.
+
+A successful readiness check only confirms API and database availability. The chat response field data.mode distinguishes gemini from guide.
 
 ## Customize Aegis
 
