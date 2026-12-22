@@ -24,6 +24,10 @@ class NestAegis extends HTMLElement {
         .log{flex:1;overflow:auto;overscroll-behavior:contain;padding:16px;background:#f5f9fc}
         .message{padding:11px 14px;border-radius:14px 14px 14px 3px;margin-bottom:12px;background:white;border:1px solid #dae7ef;max-width:95%;width:fit-content;white-space:pre-wrap;overflow-wrap:anywhere}
         .user{margin-left:auto;border-radius:14px 14px 3px 14px;background:#135a86;color:white;border:0}
+        .typing{display:flex;align-items:center;gap:5px;height:20px;padding-inline:2px}
+        .typing span{width:8px;height:8px;border-radius:50%;background:#087da9}
+        .typing span:nth-child(2){animation-delay:.14s}
+        .typing span:nth-child(3){animation-delay:.28s}
         .actions{flex-wrap:wrap;gap:7px;margin:8px 0 16px}
         .actions>*{background:white;border-radius:12px;padding:7px 10px;border:1px solid #acd8ea;font-size:13px;font-weight:600;color:#075d84;text-decoration:none}
         .actions>*:hover{background:#def5ff}.message small{display:block;margin-top:9px;color:#516a7b;font-size:12px}
@@ -39,6 +43,11 @@ class NestAegis extends HTMLElement {
           }
           @keyframes traceShield{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
           @keyframes greet{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:none}}
+          @keyframes typingWave{
+            0%,55%,100%{transform:translateY(2px);opacity:.45}
+            27%{transform:translateY(-4px);opacity:1}
+          }
+          .typing span{animation:typingWave 1.1s ease-in-out infinite}
           section{transform-origin:bottom right;animation:openChat .32s cubic-bezier(.2,.85,.25,1)}
           header svg path{stroke-dasharray:100;animation:traceShield .55s ease-out backwards}
           header svg path+path{animation-delay:.12s}
@@ -119,7 +128,11 @@ class NestAegis extends HTMLElement {
       input.value = "";
       send.disabled = true;
       add(log, "div", question, "message user");
-      const reply = add(log, "div", "Checking the NEST guides…", "message");
+      const reply = add(log, "div", "", "message");
+      const typing = add(reply, "span", "", "typing");
+      typing.setAttribute("role", "status");
+      typing.setAttribute("aria-label", "Aegis is thinking");
+      for (let i = 0; i < 3; i++) add(typing, "span", "");
       log.scrollTop = log.scrollHeight;
       const controller = this.pending = new AbortController();
       try {
