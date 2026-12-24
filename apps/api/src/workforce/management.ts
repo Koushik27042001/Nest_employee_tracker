@@ -41,6 +41,7 @@ const permissions = {
     "payroll.view", "payroll.structure.manage", "payroll.prepare",
   ],
   admin: [
+    "payroll.view", "payroll.structure.manage", "payroll.prepare",
     "employee.view", "employee.create", "employee.update", "employee.assign",
     "department.view", "department.manage", "team.view", "team.manage",
     "project.view", "project.manage", "campaign.view", "campaign.manage",

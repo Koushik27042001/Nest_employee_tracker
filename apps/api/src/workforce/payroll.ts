@@ -11,6 +11,11 @@ import { Payslip } from "./hr.ts";
 const money = z.number().int().min(0).max(100_000_000_000);
 const periodSchema = z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/u);
 const dateSchema = z.iso.date();
+const dayOverrides = z.record(dateSchema, z.enum(["FD", "HD", "WO", "A"]));
+type DayOverrides = z.infer<typeof dayOverrides>;
+function withinPeriod(overrides: DayOverrides, month: string) {
+  return Object.keys(overrides).every(date => date.startsWith(month + "-"));
+}
 const componentCode = z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9_-]{0,39}$/u);
 const companySchema = z.strictObject({
   name: z.string().trim().min(1).max(120),
@@ -411,7 +416,7 @@ type PreviewResult = {
   companySnapshot: Record<string, unknown>;
 };
 
-async function calculateEmployee(employee: EmployeeRow, month: string): Promise<PreviewResult> {
+async function calculateEmployee(employee: EmployeeRow, month: string, overrides: DayOverrides = {}): Promise<PreviewResult> {
   const settings = await getSettings();
   const { first, last } = periodBounds(month);
   const structure = await SalaryStructure.findOne({
@@ -458,6 +463,7 @@ async function calculateEmployee(employee: EmployeeRow, month: string): Promise<
   const configuredRules = settings.deductionComponents as PayrollDeductionRule[];
   const calculation = calculatePayroll({
     period: month,
+    overrides,
     method: settings.calculationMethod,
     weekOffDays: settings.weekOffDays,
     holidays: holidays.map((item) => item.date),
@@ -582,6 +588,11 @@ function buildRecordData(preview: PreviewResult, actor: EmployeeRow, month: stri
       weeklyOffDays: calculation.weeklyOffDays,
       publicHolidays: calculation.publicHolidays,
       presentDays: calculation.presentDays,
+      fullDays: calculation.fullDays,
+      halfDays: calculation.halfDays,
+      dailyCodes: calculation.dailyCodes,
+      overrides: calculation.overrides,
+      pendingLeaveDays: calculation.pendingLeaveDays,
       paidLeaveDays: calculation.paidLeaveDays,
       unpaidLeaveDays: calculation.unpaidLeaveDays,
       absentDays: calculation.absentDays,
@@ -821,14 +832,35 @@ export function mountPayrollRoutes(router: Router) {
     response.json({ data: record });
   });
 
+  router.post("/payroll/preview", requirePayrollPermission("payroll.prepare"), requirePayrollPermission("payroll.view"), async (request, response) => {
+    const input = z.strictObject({
+      month: periodSchema, employeeId: z.string().trim().min(1).max(80), overrides: dayOverrides,
+    }).safeParse(request.body);
+    if (!input.success || !withinPeriod(input.data.overrides, input.data.month)) return response.status(400).json(invalid);
+    const actor = response.locals.employee as EmployeeRow;
+    const { month, employeeId, overrides } = input.data;
+    const employee = await scopedEmployee(actor, employeeId);
+    if (!employee) return response.sendStatus(404);
+    const preview = await calculateEmployee(employee, month, overrides);
+    const { attendanceSnapshot, leaveSnapshot, grossPaise, deductionsPaise, netPaise, deductions, blockers, warnings } =
+      buildRecordData(preview, actor, month);
+    response.json({ data: {
+      employeeSnapshot: { name: employee.name }, attendanceSnapshot, leaveSnapshot,
+      grossPaise, deductionsPaise, netPaise, deductions, blockers, warnings,
+    } });
+  });
+
   router.post("/payroll/generate", requirePayrollPermission("payroll.prepare"), async (request, response) => {
     const input = z.strictObject({
       month: periodSchema,
+      overrides: dayOverrides.optional(),
       employeeIds: z.array(z.string().trim().min(1).max(80)).max(500).optional(),
     }).safeParse(request.body);
     if (!input.success) return response.status(400).json(invalid);
     const actor = response.locals.employee as EmployeeRow;
     const access = await workforceAccess(actor);
+    if (input.data.overrides && (input.data.employeeIds?.length !== 1 ||
+      !withinPeriod(input.data.overrides, input.data.month))) return response.status(400).json(invalid);
     const employees = await Employee.find({
       ...scopedEmployees(actor, access.scope),
       role: "employee",
@@ -853,7 +885,7 @@ export function mountPayrollRoutes(router: Router) {
         skipped.push({ employeeId: employee.employeeId, reason: "Payroll already exists for this period." });
         continue;
       }
-      const preview = await calculateEmployee(employee as unknown as EmployeeRow, input.data.month);
+      const preview = await calculateEmployee(employee as unknown as EmployeeRow, input.data.month, input.data.overrides);
       const document = buildRecordData(preview, actor, input.data.month);
       try {
         await PayrollRecord.create({ ...document, batch: batch._id, revisionNumber: 1 });
@@ -949,7 +981,11 @@ export function mountPayrollRoutes(router: Router) {
     if (!record || record.status !== "draft") return conflict(response);
     const employee = await scopedEmployee(actor, record.employeeId);
     if (!employee) return response.sendStatus(404);
-    const preview = await calculateEmployee(employee, record.month);
+    const input = z.strictObject({ overrides: dayOverrides.optional() }).safeParse(request.body ?? {});
+    if (!input.success) return response.status(400).json(invalid);
+    const overrides = input.data.overrides ?? record.attendanceSnapshot.overrides ?? {};
+    if (!withinPeriod(overrides, record.month)) return response.status(400).json(invalid);
+    const preview = await calculateEmployee(employee, record.month, overrides);
     const data = buildRecordData(preview, actor, record.month);
     const updated = await PayrollRecord.findOneAndUpdate(
       { _id: record._id, status: "draft", updatedAt: record.updatedAt },
@@ -1072,7 +1108,7 @@ export function mountPayrollRoutes(router: Router) {
     if (!record || !["approved", "paid", "published"].includes(record.status)) return conflict(response);
     const employee = await scopedEmployee(actor, record.employeeId);
     if (!employee) return response.sendStatus(404);
-    const preview = await calculateEmployee(employee, record.month);
+    const preview = await calculateEmployee(employee, record.month, record.attendanceSnapshot.overrides);
     if (preview.calculation.blockers.length) {
       return response.status(409).json({ error: { code: "PAYROLL_BLOCKED", message: "Resolve payroll blockers before requesting a correction.", details: preview.calculation.blockers } });
     }

@@ -57,6 +57,12 @@ class NestAegis extends HTMLElement {
           .launch:hover,.actions button:hover,.send:hover{transform:translateY(-2px)}
         }
         @media(max-width:600px){.launch{padding:12px}.launch span{display:none}}
+        :host(:not([surface])) :is(button,.actions a){border-radius:0}
+        .source-arrow{display:inline-block}
+        @media(prefers-reduced-motion:no-preference){
+          .source-arrow{transition:transform .22s ease-out}
+          a:is(:hover,:focus-visible) .source-arrow{transform:translateX(6px)}
+        }
         @media print{:host{display:none}}
       </style>
       <button class="launch" aria-label="Ask Aegis" aria-expanded="false" aria-controls="chat">
@@ -99,7 +105,7 @@ class NestAegis extends HTMLElement {
         ? "I’m Aegis. I can walk you through the portal. I can’t see or change your records."
         : "Welcome to NEST India. I’m Aegis. What would you like to do today?", "message");
       const prompts = login ? ["How do I sign in?", "I forgot my password"] : portal
-        ? ["Apply for leave", "Download a payslip", "Check attendance", "Raise a ticket"]
+        ? ["Apply for leave", "Download a payslip", "Payroll guide", "Check attendance", "Raise a ticket"]
         : ["Explore services", "Convert PDFs to Excel", "Get a quote", "Find jobs", "Employee portal"];
       const actions = add(log, "div", "", "actions");
       prompts.forEach((prompt, index) => {
@@ -110,15 +116,21 @@ class NestAegis extends HTMLElement {
     }
     function showSources(parent, sources) {
       const actions = add(parent, "div", "", "actions");
+      const linkedPages = new Set();
       for (const source of sources) {
         if (portal) {
-          const button = [...document.querySelectorAll("[data-aegis-page]")].find(b => b.dataset.aegisPage === source.title);
-          if (button) add(actions, "button", "Open " + source.title).onclick = () => {
+          const page = source.id.startsWith("payroll-") ? "Payroll" : source.title;
+          const button = [...document.querySelectorAll("[data-aegis-page]")].find(b => b.dataset.aegisPage === page);
+          if (linkedPages.has(page)) continue;
+          if (button) linkedPages.add(page);
+          if (button) add(actions, "button", "Open " + page).onclick = () => {
             if (button.isConnected) { toggle(false); button.click(); }
           };
           else add(actions, "span", source.title);
         } else if (/^[a-z-]+\.html(#[a-z-]+)?$/.test(source.href)) {
-          add(actions, "a", source.title + " →").href = source.href;
+          const link = add(actions, "a", source.title + " ");
+          link.href = source.href;
+          add(link, "span", "→", "source-arrow").setAttribute("aria-hidden", "true");
         }
       }
     }

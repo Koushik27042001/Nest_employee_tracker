@@ -20,6 +20,25 @@ function appFor(workforceRole: string, role = "employee") {
 }
 afterEach(() => vi.restoreAllMocks());
 
+it.each(["hr", "admin"])("allows %s to prepare payroll with validated individual dates only", async role => {
+  const app = appFor(role);
+  const month = "2026-12";
+  const overrides = { "2026-12-02": "HD" };
+  vi.spyOn(Employee, "findOne").mockResolvedValue(null);
+  await request(app).post("/payroll/preview").send({ month, employeeId: "UNKNOWN", overrides }).expect(404);
+  await request(app).post("/payroll/generate").send({ month, employeeIds: ["A", "B"], overrides }).expect(400);
+  await request(app).post("/payroll/generate").send({
+    month, employeeIds: ["A"], overrides: { "2026-11-30": "FD" },
+  }).expect(400);
+  await request(app).post("/payroll/record/approve").send({}).expect(403);
+});
+
+it("denies payroll preparation to ordinary employees", async () => {
+  const app = appFor("calling-agent");
+  await request(app).post("/payroll/preview").send({}).expect(403);
+  await request(app).post("/payroll/generate").send({}).expect(403);
+});
+
 it.each(["calling-agent", "team-leader", "admin", "floor-admin", "am"])("denies HR tools to %s", async role => {
   const app = appFor(role);
   await request(app).get("/hr/activity?kind=sessions&month=2026-12").expect(403);

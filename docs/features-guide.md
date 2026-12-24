@@ -11,7 +11,7 @@ NEST Workforce is an employee portal and management system for:
 - Employee accounts, roles, reporting lines, departments, teams, and shifts.
 - Attendance and break recording, with history and scoped manager visibility.
 - Employee leave requests and support tickets.
-- HR payroll preparation, payslip issuance, and activity reports.
+- Payroll preparation by HR and Admin, payslip publication by authorized staff, and activity reports.
 - Website submissions, review moderation, and approved website content.
 
 The application has a React/Vite web client, an Express API, and MongoDB storage. The production deployment described by the repository uses Render for the API, MongoDB Atlas for data, and a web frontend host. The Render settings are in [`render.yaml`](../render.yaml).
@@ -62,7 +62,7 @@ The employee portal navigation includes the following pages, subject to permissi
 
 - View an issued payslip for a selected pay month.
 - Print or save an issued payslip as a PDF from the browser.
-- Draft payslips are not employee-visible until HR issues them.
+- Employees can see payslips once an authorized user publishes them.
 
 ### Leave requests
 
@@ -133,11 +133,13 @@ The management dashboard navigation is assembled from the signed-in user's permi
 
 ### Payroll
 
-- HR and Super Admin can choose a pay month and search for an employee.
-- Enter monthly basic pay, allowances, bonus, deductions, and a note in INR; save a draft, review the statement, then issue it.
-- The interface provides a payroll register and CSV export.
-- An issued payslip is final in the current workflow and cannot be edited. Employees can view issued slips under **My payslips**.
-- Payroll is an administrative record and payslip generator. It does not transfer money, integrate with a bank, calculate statutory deductions, or automatically determine compensation.
+- HR, Admin and Super Admin can open **Payroll**, choose a salary period and check **Salary structures**. For help in the portal, choose **Payroll guide** in Aegis.
+- In **Payroll register**, select one employee to preview daily attendance, leave and salary. For automatic batch generation, select multiple employees or leave the selection empty for all active employees in scope.
+- **Auto** uses attendance, weekly offs, public holidays (PH) and approved paid (PL) or unpaid (UL) leave. Use FD for a full day, HD for a half day, WO for a weekly off and A for a confirmed absence. Verify missing dates before assigning codes. Changes apply only to payroll.
+- Paid leave balances include opening days, accrual and carry-forward, less approved days used and expired days, with a minimum of zero. Pending leave appears separately.
+- Payable days start from calendar or working days according to company settings. Unpaid leave and absences reduce them by a day each and HD by half a day. Prorated earnings are excluded from the loss-of-pay deduction base. Gross earnings including applicable approved overtime minus deductions give net payable.
+- Choose **Generate selected (1)** to create an individual draft. Use **Edit details** and **Save draft changes** to correct dates. **Recalculate** preserves manual entries. Resolve blockers before **Submit**.
+- Approval, payment recording, publication and CSV export require separate permissions. Employees see published slips under **My payslips**. Use **Request correction** for an approved, paid or published record.
 
 ### Roles
 
@@ -158,7 +160,7 @@ Built-in role permissions are defined in the API. The table summarizes the inten
 | --- | --- |
 | Super Admin | Organization-wide employee, role, website, HR, and administration features. The employee check-in/out and break controls are not part of the Super Admin attendance workspace. |
 | HR | Employee management, attendance review, leave review, ticket access, monthly activity reports, and payroll. |
-| Admin | Employee and organizational resource management, read-only attendance access, ticket management, and reports. |
+| Admin | Employee and organizational resource management, read-only attendance access, ticket management, payroll preparation and reports. |
 | Operations Head | Scoped employee and attendance visibility, plus permitted shift, team, project, and report access. |
 | Floor Admin | Scoped employee and attendance visibility. |
 | AM (Assistant Manager) | Scoped employee, attendance, leave, and ticket visibility. |
@@ -235,7 +237,7 @@ The Render message that `../../.env` is not found is expected in production: Ren
 ## 10. Known limitations and operational notes
 
 - Access is determined by the current role/permissions and scope, so a user may not see the same navigation or employee details as another user.
-- Payroll amounts and deductions are entered by HR; there is no payment processing or automatic statutory calculation.
+- Payroll uses configured earnings and deduction rules. Recording a payment does not transfer money.
 - The portal does not provide multi-factor authentication.
 - A few API-backed workflows do not yet have complete dashboard controls, as listed above.
 - Public content and private employee-linked feedback are different data flows; approval of private feedback does not publish it.

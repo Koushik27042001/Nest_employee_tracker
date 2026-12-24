@@ -39,13 +39,19 @@ type LeaveLine = {
   approvedLeaveConsumed: number; pendingLeave: number; carryForward: number; expired: number;
   currentAvailable: number; paid: boolean;
 };
+type Overrides = Record<string, string>;
 type PayrollRecord = {
   _id: string; employeeId: string; month: string; revisionNumber: number; previousRecord?: string;
   status: "draft" | "pending_approval" | "approved" | "paid" | "published";
   companySnapshot: Settings["company"];
   employeeSnapshot: Person & { bankName?: string; bankIfsc?: string; bankAccountMasked?: string; statutoryIds?: Record<string, string> };
   salarySnapshot: { calculationMethod: string; overtimeRatePaisePerHour: number };
-  attendanceSnapshot: Record<string, number>;
+  attendanceSnapshot: {
+    periodDays: number; workingDays: number; presentDays: number; weeklyOffDays: number;
+    publicHolidays: number; paidLeaveDays: number; unpaidLeaveDays: number; payableDays: number;
+    fullDays?: number; halfDays?: number; absentDays?: number; pendingLeaveDays?: number;
+    dailyCodes?: Record<string, string>; overrides?: Overrides;
+  };
   leaveSnapshot: LeaveLine[];
   earnings: Line[]; deductions: Line[];
   grossPaise: number; deductionsPaise: number; netPaise: number; netAmountWords: string;
@@ -119,7 +125,8 @@ function Statement({ record, onPrint }: { record: PayrollRecord; onPrint?: () =>
   const attendance = record.attendanceSnapshot;
   const attendanceItems: [string, number][] = [
     ["Calendar days", attendance.periodDays ?? 0], ["Working days", attendance.workingDays ?? 0],
-    ["Present days", attendance.presentDays ?? 0], ["Weekly offs", attendance.weeklyOffDays ?? 0],
+    ["Full days (FD)", attendance.fullDays ?? attendance.presentDays ?? 0], ["Half days (HD)", attendance.halfDays ?? 0],
+    ["Weekly offs (WO)", attendance.weeklyOffDays ?? 0], ["Absent (A)", attendance.absentDays ?? 0],
     ["Public holidays", attendance.publicHolidays ?? 0], ["Paid leave", attendance.paidLeaveDays ?? 0],
     ["Unpaid leave", attendance.unpaidLeaveDays ?? 0], ["Payable days", attendance.payableDays ?? 0],
   ];
@@ -442,6 +449,86 @@ function SalaryStructureEditor({ employees, settings, canEdit, onSave }: {
 
 function statusLabel(status: string) { return status.replaceAll("_", " "); }
 
+type PayrollPreview = Pick<PayrollRecord, "attendanceSnapshot" | "leaveSnapshot" | "grossPaise" |
+  "deductionsPaise" | "netPaise" | "deductions" | "blockers" | "warnings"> & { employeeSnapshot: { name: string } };
+
+function PayrollFields({ employeeId, month, draft, busy, onSave }: {
+  employeeId: string; month: string; draft?: PayrollRecord; busy: boolean;
+  onSave: (overrides: Overrides) => void;
+}) {
+  const [overrides, setOverrides] = useState<Overrides>(draft?.attendanceSnapshot.overrides ?? {});
+  const [preview, setPreview] = useState<PayrollPreview | null>(null);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(true);
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      write<PayrollPreview>("/payroll/preview", { month, employeeId, overrides })
+        .then(row => { if (active) setPreview(row); })
+        .catch(cause => { if (active) setError(message(cause)); })
+        .finally(() => { if (active) setPending(false); });
+    }, 200);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [employeeId, month, overrides]);
+
+  function change(next: Overrides) {
+    setError("");
+    setPending(true);
+    setOverrides(next);
+  }
+
+  const days = preview?.attendanceSnapshot;
+  return <section className="payroll-fields">
+    <h3>Payroll details · {preview?.employeeSnapshot.name ?? employeeId} · {month}</h3>
+    <p>Select a code for each date that needs a correction. Auto uses attendance, holidays (PH) and approved paid (PL) or unpaid (UL) leave. Changes apply only to payroll.</p>
+    <div className="payroll-days">
+      {Object.entries(days?.dailyCodes ?? {}).map(([date, code]) =>
+        <label key={date}>{date.slice(-2)} {new Date(date + "T00:00:00Z").toLocaleDateString("en-IN", { weekday: "short", timeZone: "UTC" })}
+          <select aria-label={"Attendance " + date} disabled={busy} value={overrides[date] ?? ""}
+            onChange={event => {
+              const next = { ...overrides };
+              if (event.target.value) next[date] = event.target.value;
+              else delete next[date];
+              change(next);
+            }}>
+            <option value="">{overrides[date] ? "Auto" : "Auto · " + code}</option>
+            <option value="FD">FD · Full day</option>
+            <option value="HD">HD · Half day</option>
+            <option value="WO">WO · Weekly off</option>
+            <option value="A">A · Absent</option>
+          </select>
+        </label>)}
+    </div>
+    {pending && <span role="status">Calculating payroll...</span>}
+    {error && <span role="alert">{error}</span>}
+    {preview && days && !pending && !error && <>
+      <div className="payroll-form-grid">
+        {Object.entries({
+          "Full days (FD)": days.fullDays, "Half days (HD)": days.halfDays, "Weekly offs (WO)": days.weeklyOffDays,
+          "Absent (A)": days.absentDays, "Paid leave": days.paidLeaveDays, "Unpaid leave": days.unpaidLeaveDays,
+          "Pending leave": days.pendingLeaveDays, "Payable days": days.payableDays,
+        }).map(([label, value]) => <label key={label}>{label}<input readOnly value={value ?? 0} /></label>)}
+        {preview.leaveSnapshot.filter(item => item.paid).map(item =>
+          <label key={item.leaveType}>{item.leaveType} balance<input readOnly value={item.currentAvailable} />
+            <small>{item.approvedLeaveConsumed} days used this year</small></label>)}
+      </div>
+      <div className="payroll-cards">
+        <Card label="Total salary (gross)" value={formatMoney(preview.grossPaise)} />
+        <Card label="Total deductions" value={formatMoney(preview.deductionsPaise)}
+          detail={preview.deductions.map(line => line.label + " " + formatMoney(line.amountPaise)).join(" · ")} />
+        <Card label="Net payable" value={formatMoney(preview.netPaise)} />
+      </div>
+      {preview.blockers.length > 0 && <div className="payroll-validation">{preview.blockers.join(" ")}</div>}
+      {preview.warnings.length > 0 && <div className="payroll-warnings">{preview.warnings.join(" ")}</div>}
+    </>}
+    <div className="payroll-actions">
+      <button type="button" className="primary" disabled={busy || pending || !!error || !preview}
+        onClick={() => onSave(overrides)}>{draft ? "Save draft changes" : "Generate selected (1)"}</button>
+      <button type="button" className="secondary" disabled={busy} onClick={() => change({})}>Reset to automatic attendance</button>
+    </div>
+  </section>;
+}
+
 export function Payroll({ employee }: { employee: Employee }) {
   const permissions = {
     view: allowed(employee, "payroll.view"),
@@ -508,6 +595,7 @@ export function Payroll({ employee }: { employee: Employee }) {
       setEmployees(employeeResult);
       setListing(payrollResult);
       setRecords(payrollResult?.records ?? []);
+      setSelectedRecord(previous => payrollResult?.records.find(row => row._id === previous?._id) ?? null);
       setSelectedIds((current) => current.filter((id) => payrollResult?.records.some((row) => row._id === id)));
     } catch (cause) { setError(message(cause)); }
     finally { setLoading(false); }
@@ -563,10 +651,10 @@ export function Payroll({ employee }: { employee: Employee }) {
     await refresh();
   }
 
-  async function generatePayroll() {
+  async function generatePayroll(overrides?: Overrides) {
     setBusy(true); setError(""); setNotice("");
     try {
-      const body = { month, ...(employeesToGenerate.length ? { employeeIds: employeesToGenerate } : {}) };
+      const body = { month, overrides, ...(employeesToGenerate.length ? { employeeIds: employeesToGenerate } : {}) };
       const result = await write<{ createdCount: number; skipped: { employeeId: string; reason: string }[] }>("/payroll/generate", body);
       setNotice(`${result.createdCount} draft(s) generated; ${result.skipped.length} skipped.`);
       setEmployeesToGenerate([]);
@@ -627,7 +715,7 @@ export function Payroll({ employee }: { employee: Employee }) {
     <header className="payroll-hero">
       <div><span className="payroll-eyebrow">NEST INDIA · PAYROLL</span><h2>Payroll workspace</h2>
         <p>Prepare, review, approve, record payment, and publish employee payslips.</p></div>
-      <label>Salary period<input type="month" value={month} onChange={(event) => { setMonth(event.target.value); setPage(1); setSelectedIds([]); }} /></label>
+      <label>Salary period<input type="month" value={month} onChange={(event) => { setMonth(event.target.value); setSelectedRecord(null); setPage(1); setSelectedIds([]); }} /></label>
     </header>
     {error && <p className="error" role="alert">{error}</p>}{notice && <p className="payroll-notice" role="status">{notice}</p>}
     <div className="payroll-cards">
@@ -650,7 +738,7 @@ export function Payroll({ employee }: { employee: Employee }) {
     {tab === "register" && <section className="panel payroll-register">
       <div className="payroll-section-heading"><div><h2>Payroll register</h2><p>Amounts are calculated by the API in integer paise. Drafts with blockers cannot be submitted for approval.</p></div>
         <div className="payroll-actions">
-          {permissions.prepare && <button className="primary" disabled={busy || loading || employees.length === 0} onClick={() => void generatePayroll()}>
+          {permissions.prepare && employeesToGenerate.length !== 1 && <button className="primary" disabled={busy || loading || employees.length === 0} onClick={() => void generatePayroll()}>
             {employeesToGenerate.length ? `Generate selected (${employeesToGenerate.length})` : "Generate payroll"}
           </button>}
           <button className="secondary" disabled={!selectedIds.length} onClick={() =>
@@ -683,8 +771,11 @@ export function Payroll({ employee }: { employee: Employee }) {
             {person.employeeId} · {person.name} · {person.department} / {person.team}
           </option>)}
         </select>
-        <small>Leave the selection empty to generate for all active employees in your authorized scope.</small>
+        <small>Select one employee to edit daily codes and preview salary. Leave the selection empty to generate for all active employees in your authorized scope.</small>
       </label>}
+      {permissions.prepare && employeesToGenerate.length === 1 &&
+        <PayrollFields key={month + employeesToGenerate[0]} month={month} employeeId={employeesToGenerate[0]}
+          busy={busy || loading} onSave={generatePayroll} />}
       {loading && <p className="muted" role="status">Loading payroll…</p>}
       {!loading && listing?.records.length === 0 && <div className="payroll-empty"><h3>No payroll records for this period</h3>
         <p>Choose a period with active employees and configured salary structures, then generate drafts.</p></div>}
@@ -703,7 +794,7 @@ export function Payroll({ employee }: { employee: Employee }) {
           <td><span className={`payroll-status payroll-status-${row.status}`}>{statusLabel(row.status)}</span>
             {row.blockers.length > 0 && <small className="payroll-blocker-count">{row.blockers.length} blocker(s)</small>}</td>
           <td><div className="payroll-row-actions">
-            <button type="button" className="ghost" onClick={() => setSelectedRecord(selectedRecord?._id === row._id ? null : row)}>Details</button>
+            <button type="button" className="ghost" onClick={() => setSelectedRecord(selectedRecord?._id === row._id ? null : row)}>{permissions.prepare && row.status === "draft" ? "Edit details" : "Details"}</button>
             {row.status === "draft" && permissions.prepare && <>
               <button type="button" className="ghost" disabled={busy} onClick={() => void perform(`/payroll/${row._id}/refresh`, {})}>Recalculate</button>
               <button type="button" className="secondary" disabled={busy || row.blockers.length > 0}
@@ -735,6 +826,12 @@ export function Payroll({ employee }: { employee: Employee }) {
         <button className="secondary" type="button" onClick={() => setPaymentRecord(null)}>Cancel</button>
       </form>}
       {selectedRecord && <section className="payroll-record-details">
+        {permissions.prepare && selectedRecord.status === "draft" &&
+          <PayrollFields key={selectedRecord._id} month={selectedRecord.month} employeeId={selectedRecord.employeeId}
+            draft={selectedRecord} busy={busy || loading} onSave={async overrides => {
+              const updated = await perform(`/payroll/${selectedRecord._id}/refresh`, { overrides });
+              if (updated) setSelectedRecord(updated);
+            }} />}
         {selectedRecord.blockers.length > 0 && <div className="payroll-validation"><h3>Resolve before approval</h3>
           <ul>{selectedRecord.blockers.map((item) => <li key={item}>{item}</li>)}</ul></div>}
         {selectedRecord.warnings.length > 0 && <div className="payroll-warnings"><h3>Review warnings</h3>

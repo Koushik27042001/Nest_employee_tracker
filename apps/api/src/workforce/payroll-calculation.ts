@@ -20,7 +20,10 @@ export type PayrollDeductionRule = {
   statutory: boolean;
 };
 
+export type DayOverrides = Record<string, "FD" | "HD" | "WO" | "A">;
+
 export type PayrollCalculationInput = {
+  overrides?: DayOverrides;
   period: string;
   method: PayrollCalculationMethod;
   weekOffDays: number[];
@@ -44,6 +47,10 @@ export type PayrollCalculation = {
   weeklyOffDays: number;
   publicHolidays: number;
   presentDays: number;
+  fullDays: number;
+  halfDays: number;
+  overrides: DayOverrides;
+  dailyCodes: Record<string, string>;
   paidLeaveDays: number;
   unpaidLeaveDays: number;
   pendingLeaveDays: number;
@@ -86,7 +93,10 @@ export function calculatePayroll(input: PayrollCalculationInput): PayrollCalcula
   let weeklyOffDays = 0;
   let publicHolidays = 0;
   let workingDays = 0;
-  let presentDays = 0;
+  const overrides = input.overrides ?? {};
+  const dailyCodes: Record<string, string> = {};
+  let fullDays = 0;
+  let halfDays = 0;
   let paidLeaveDays = 0;
   let unpaidLeaveDays = 0;
   let absentDays = 0;
@@ -113,20 +123,28 @@ export function calculatePayroll(input: PayrollCalculationInput): PayrollCalcula
   for (let day = 1; day <= periodDays; day++) {
     const date = dateAt(input.period, day);
     const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
-    const isWeeklyOff = weekOffs.has(weekday);
-    const isHoliday = !isWeeklyOff && holidays.has(date);
+    const override = overrides[date];
+    const isWeeklyOff = override ? override === "WO" : weekOffs.has(weekday);
+    const isHoliday = !override && !isWeeklyOff && holidays.has(date);
     if (isWeeklyOff) weeklyOffDays++;
     else if (isHoliday) publicHolidays++;
     else workingDays++;
 
-    if (isWeeklyOff || isHoliday) continue;
-    if (attendance.has(date)) {
-      presentDays++;
+    if (isWeeklyOff || isHoliday) {
+      dailyCodes[date] = isWeeklyOff ? "WO" : "PH";
+      continue;
+    }
+    if (override || attendance.has(date)) {
+      dailyCodes[date] = override ?? "FD";
+      if (override === "HD") halfDays++;
+      else if (override === "A") absentDays++;
+      else fullDays++;
       if (policyByDate.has(date)) warnings.push(`Attendance takes precedence over leave on ${date}.`);
       continue;
     }
     if (policyByDate.has(date)) {
       const paid = policyByDate.get(date);
+      dailyCodes[date] = paid ? "PL" : "UL";
       if (paid === null) {
         blockers.push(`Leave policy is missing for ${date}.`);
         unpaidLeaveDays++;
@@ -135,13 +153,15 @@ export function calculatePayroll(input: PayrollCalculationInput): PayrollCalcula
       continue;
     }
     absentDays++;
+    dailyCodes[date] = "Missing";
     uncoveredDays++;
   }
 
   if (uncoveredDays) blockers.push(`${uncoveredDays} scheduled workday(s) have no attendance or approved leave.`);
 
+  const lostDays = absentDays + unpaidLeaveDays + halfDays / 2;
   const denominatorDays = input.method === "calendar_days" ? periodDays : workingDays;
-  const payableDays = Math.max(0, denominatorDays - absentDays - unpaidLeaveDays);
+  const payableDays = Math.max(0, denominatorDays - lostDays);
   const earningLabels = new Map(input.earningCatalog.filter((item) => item.active).map((item) => [item.code, item.label]));
   const earnings = input.earnings.map((item) => {
     const label = earningLabels.get(item.code);
@@ -186,9 +206,10 @@ export function calculatePayroll(input: PayrollCalculationInput): PayrollCalcula
     } else if (rule.calculation === "loss_of_pay") {
       const base = rule.baseCodes.reduce((sum, code) => {
         const structureItem = input.earnings.find((earning) => earning.code === code);
-        return sum + (structureItem?.amountPaise ?? 0);
+        // Prorated earnings already reflect unpaid time.
+        return sum + (structureItem && !structureItem.prorate ? structureItem.amountPaise : 0);
       }, 0);
-      amountPaise = roundRatio(base, absentDays + unpaidLeaveDays, denominatorDays);
+      amountPaise = roundRatio(base, lostDays, denominatorDays);
     }
     if (rule.capPaise !== undefined) amountPaise = Math.min(amountPaise, rule.capPaise);
     if (!Number.isSafeInteger(amountPaise) || amountPaise < 0) {
@@ -223,7 +244,11 @@ export function calculatePayroll(input: PayrollCalculationInput): PayrollCalcula
     workingDays,
     weeklyOffDays,
     publicHolidays,
-    presentDays,
+    presentDays: fullDays + halfDays / 2,
+    fullDays,
+    halfDays,
+    overrides,
+    dailyCodes,
     paidLeaveDays,
     unpaidLeaveDays,
     pendingLeaveDays: input.pendingLeaveDays,

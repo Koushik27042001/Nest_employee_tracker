@@ -129,3 +129,9 @@
   .payslip-sheet:last-child { break-after: auto; page-break-after: auto; }
   .payroll-no-print { display: none !important; }
 }
+.payroll-fields { display: grid; gap: 1rem; border: 1px solid var(--border); border-radius: 1rem; padding: 1rem; min-width: 0; }
+.payroll-fields h3, .payroll-fields p { margin: 0; }
+.payroll-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .65rem; }
+.payroll-days label { display: grid; gap: .25rem; min-width: 0; font-size: .82rem; }
+.payroll-days select { width: 100%; min-width: 0; padding: .55rem; }
+.payroll-fields input[readonly] { font-variant-numeric: tabular-nums; }

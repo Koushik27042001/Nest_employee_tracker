@@ -19,6 +19,23 @@ it("finds relevant public guides and keeps follow-up topics on the same surface"
   expect(retrieve("website", "Tell me more", "leave")).toEqual([]);
 });
 
+it.each([
+  ["Payroll guide", "payroll", "HR, Admin and Super Admin"],
+  ["How do I generate payroll?", "payroll", "Generate selected (1)"],
+  ["What are HD FD WO?", "payroll-days", "HD means half day"],
+  ["How is my leave balance calculated?", "payroll-leave", "carry-forward"],
+  ["Total salary and deductions", "payroll-totals", "Net payable"],
+  ["Edit payroll draft", "payroll-draft", "Save draft changes"],
+  ["My leave", "leave", "Leave requests"],
+  ["Download a payslip", "payslips", "Save as PDF"],
+])("answers %s from the portal guides without Gemini", async (question, id, detail) => {
+  vi.stubEnv("GEMINI_API_KEY", "");
+  vi.stubEnv("GOOGLE_API_KEY", "");
+  const result = await answer("portal", question);
+  expect(result.sources[0].id).toBe(id);
+  expect(result.answer).toContain(detail);
+});
+
 it("does not call Gemini without a key or for likely sensitive details", async () => {
   const call = vi.fn();
   vi.stubGlobal("fetch", call);

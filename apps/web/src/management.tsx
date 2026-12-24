@@ -707,7 +707,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
           <NavigationIcon page="My attendance" /><span className="nav-label">My attendance</span>
         </button>}
         {pages.map((item) =>
-          <button key={item} className={page === item ? "selected" : ""} aria-current={page === item ? "page" : undefined}
+          <button key={item} data-aegis-page={item} className={page === item ? "selected" : ""} aria-current={page === item ? "page" : undefined}
             disabled={busy} title={sidebarCollapsed ? item : undefined}
             aria-label={item} onClick={() => selectPage(item)}>
             <NavigationIcon page={item} /><span className="nav-label">{item}</span>
