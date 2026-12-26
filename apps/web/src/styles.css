@@ -362,3 +362,57 @@ dialog p { margin-top: .65rem; line-height: 1.5; }
 @media (prefers-reduced-motion: reduce) {
   .workspace, .sidebar nav button, .sidebar nav button::before { transition: none; }
 }
+
+.workspace { --navy: #101a30; --muted: #536077; --border: #dfe4eb; background: #f8f9fb; color: var(--navy); }
+.workspace .sidebar { background: #101829; padding: .85rem; }
+.workspace .sidebar .brand { width: 7.65rem; margin: .15rem .35rem 1.25rem; }
+.workspace .sidebar-toggle { position: absolute; right: .9rem; top: 1.25rem; width: 1.85rem; min-height: 1.85rem; border-color: #354158; }
+.sidebar-collapsed .sidebar-toggle { position: static; align-self: center; }
+.sidebar-collapsed .sidebar .brand { display: none; }
+.workspace .sidebar nav { gap: .25rem; padding-bottom: .6rem; }
+.workspace .sidebar nav button { font-size: .825rem; color: #c2cbdc; padding-block: .57rem; border-radius: .42rem; }
+.workspace .sidebar nav button:hover { color: white; background: #202e47; }
+.workspace .sidebar nav button.selected { background: #1d3983; border-color: transparent; color: white; box-shadow: none; }
+.workspace .sidebar nav .selected svg { color: white; }
+.workspace .sidebar nav button::before { display: none; }
+.workspace .sidebar-foot { border-color: #28334a; font-size: .8rem; }
+.workspace .sidebar-foot .avatar { background: #274c98; }
+.workspace .topbar { min-height: 4rem; gap: .65rem; }
+.workspace .topbar button { font-size: .78rem; min-height: 2.15rem; padding: .42rem .8rem; font-weight: 500; border-radius: .4rem; }
+.workspace .topbar .command-open { background: white; flex-basis: 19rem; border-color: #cbd4df; }
+.workspace .topbar .add-person, .workspace .main .primary { color: white; background: #285ce2; }
+.workspace .topbar .add-person:hover, .workspace .main .primary:hover:enabled { background: #1d47ba; }
+.workspace-path { display: flex; align-items: center; gap: .8rem; font-size: 1rem; font-weight: 600; color: var(--navy); letter-spacing: -.025em; }
+.workspace-path h1 { font: inherit; letter-spacing: inherit; }
+.workspace-path span { font-weight: 400; color: #718096; font-size: 1.45rem; }
+.workspace .main { padding: clamp(1rem, 1.65vw, 1.65rem); }
+.workspace .topbar { padding-inline: clamp(1rem, 1.65vw, 1.65rem); }
+#report-tools, #create-account { scroll-margin-top: 5rem; }
+.dash + .christmas { margin-top: 1rem; }
+@media (min-width: 56.01rem) {
+  .workspace:not(.sidebar-collapsed) { grid-template-columns: 13.5rem minmax(0, 1fr); }
+}
+@media (max-width: 77rem) {
+  .workspace-path { font-size: .9rem; }
+  .workspace .topbar .command-open kbd { display: none; }
+  .workspace .topbar .command-open { flex-basis: 11rem; }
+}
+@media (max-width: 68rem) {
+  .workspace:not(.employee-workspace) .topbar { flex-wrap: wrap; padding-block: .65rem; }
+  .workspace-path { flex-basis: 100%; }
+  .workspace .topbar .command-open { margin-left: 0; flex: 1 1 8rem; min-width: 0; }
+  #report-tools, #create-account { scroll-margin-top: 10rem; }
+}
+@media (max-width: 56rem) {
+  .workspace:not(.employee-workspace) .topbar { position: static; }
+  #report-tools, #create-account { scroll-margin-top: 1rem; }
+}
+@media (max-width: 40rem) {
+  .workspace .sidebar-toggle { right: 1rem; }
+  .workspace .sidebar .brand { margin-bottom: .8rem; }
+  .workspace .sidebar nav { padding-bottom: .25rem; }
+  .workspace .topbar { gap: .45rem; }
+  .workspace .topbar .report-link, .workspace .topbar .add-person { order: 1; flex: 1 1 auto; }
+  .workspace .topbar .command-open { flex: 1 1 5rem; }
+  .workspace-path { flex-wrap: wrap; gap: .45rem; }
+}

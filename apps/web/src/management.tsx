@@ -741,7 +741,6 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
         aria-expanded={!sidebarCollapsed} aria-controls="management-navigation"
         onClick={() => setSidebarCollapsed(value => !value)}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={sidebarCollapsed ? "m9 18 6-6-6-6" : "m15 18-6-6 6-6"} /></svg>
-        {!sidebarCollapsed && <span>Collapse sidebar</span>}
       </button>
       <nav id="management-navigation" aria-label="Management navigation">
         {!isSuperAdmin && <button disabled={busy} title={sidebarCollapsed ? "My attendance" : undefined}
@@ -754,23 +753,33 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
             aria-label={item} onClick={() => selectPage(item)}>
             <NavigationIcon page={item} /><span className="nav-label">{item}</span>
           </button>)}</nav>
-      <div className="sidebar-foot"><div><strong>{employee.name}</strong><small>{employee.roleName ?? "Super Admin"}</small></div></div>
+      <div className="sidebar-foot"><span className="avatar" aria-hidden="true">{employee.name.trim().slice(0, 1)}</span>
+        <div><strong>{employee.name}</strong><small>{employee.roleName ?? (isSuperAdmin ? "Super Admin" : employee.roleKey)}</small></div></div>
     </aside>
     <div className="content">
-      <header className="topbar"><span>{employee.roleName ?? "Super Admin"}</span>
+      <header className="topbar">
+        <div className="workspace-path">{page === "Dashboard" ? <><h1>Dashboard</h1><span>›</span> Real-time overview</> : page}</div>
         <button className="ghost command-open" disabled={busy} onClick={() => setPaletteOpen(true)}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></svg>
           <span>Search pages or employees</span><kbd>Ctrl K</kbd>
         </button>
+        {page === "Dashboard" && <button className="ghost report-link" onClick={() => {
+          document.getElementById("report-tools")?.focus({ preventScroll: true });
+          document.getElementById("report-tools")?.scrollIntoView({ block: "start" });
+        }}>Filters &amp; export</button>}
+        {canProvision && (page === "Dashboard" || page === "Employees") && <button className="primary add-person" onClick={() => {
+          selectPage(isSuperAdmin ? "Roles" : "Employee accounts");
+          requestAnimationFrame(() => document.getElementById("create-account")?.scrollIntoView({ block: "start" }));
+        }}>＋ Add employee</button>}
         <button className="ghost" disabled={busy} onClick={() => void submit("/auth/logout", {}, "POST", "", undefined, onLogout)}>Sign out</button>
       </header>
       <main className="main">
-        {(page === pages[0] || page === "Dashboard") && <Christmas />}
-        <div className="page-title"><h1>{page}</h1></div>
+        {page === pages[0] && page !== "Dashboard" && <Christmas />}
+        {page !== "Dashboard" && <div className="page-title"><h1>{page}</h1></div>}
         {error && <p className="error" role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
         {!isSuperAdmin && page === "Workforce" && <div style={{ marginBottom: "1rem" }}>{attendance}</div>}
-        {page === "Dashboard" && canViewWorkforce && <Dashboard />}
+        {page === "Dashboard" && canViewWorkforce && <><Dashboard /><Christmas /></>}
         {page === "Holiday calendar" && isHRTools && <HolidayCalendar editable={!isSuperAdmin && employee.roleKey === "hr"} />}
         {page === "Employee activity" && isHRTools && <ActivityReport />}
         {page === "Payroll" && canUsePayroll && <Payroll employee={employee} />}
@@ -990,7 +999,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
               <button className="primary" disabled={busy}>Assign role</button>
             </form></section>
             </>}
-            <section className="panel profile"><form onSubmit={createAccount}>
+            <section className="panel profile" id="create-account"><form onSubmit={createAccount}>
               <h2>{isTL ? "Create agent account" : "Create employee account"}</h2>
               {isTL ? <label>Employee role<input readOnly value="Calling Agent" /></label> :
               <label><span id="employee-role-label">Employee role</span>

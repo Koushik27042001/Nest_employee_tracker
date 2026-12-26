@@ -39,4 +39,6 @@ test("Super Admin can cancel, suspend, reactivate and delete from Employees", as
   }
   await expect(page.getByText("No employees match these filters.")).toBeVisible();
   expect(actions).toEqual(["suspend", "reactivate", "delete"]);
+  await page.getByRole("button", { name: /Add employee/ }).click();
+  await expect(page.getByRole("heading", { name: "Create employee account" })).toBeInViewport();
 });

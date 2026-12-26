@@ -27,7 +27,7 @@ test("dashboard filters attendance, exports the full selection and opens records
   await page.goto("/");
   await page.getByRole("button", { name: "Dashboard", exact: true }).click();
   const dash = page.locator(".dash");
-  await expect(dash.getByText("50%")).toBeVisible();
+  await expect(dash.locator(".dash-pie")).toHaveText("50%");
   await expect(dash.getByText("Recorded working time 3.0 hours")).toBeVisible();
   const trend = dash.getByRole("slider", { name: "Attendance trend" });
   await trend.press("Home");
@@ -59,7 +59,7 @@ test("dashboard filters attendance, exports the full selection and opens records
   await expect(board.getByRole("article")).toHaveCount(1);
   await dash.getByLabel("Department").selectOption("");
   await dash.getByText("Back to dashboard").click();
-  await expect(dash.getByText("50%")).toBeVisible();
+  await expect(dash.locator(".dash-pie")).toHaveText("50%");
   await dash.getByRole("button", { name: "Next" }).click();
   await expect(dash.getByText("Page 2 of 2")).toBeVisible();
   const download = page.waitForEvent("download");
@@ -67,7 +67,7 @@ test("dashboard filters attendance, exports the full selection and opens records
   expect((await readFile(await (await download).path(), "utf8")).split("\r\n")).toHaveLength(22);
   await dash.getByLabel("Group by").selectOption("Week");
   await dash.getByLabel("Department").selectOption("Finance");
-  await expect(dash.getByText("100%")).toBeVisible();
+  await expect(dash.locator(".dash-pie")).toHaveText("100%");
   await dash.getByPlaceholder("Name or employee ID").fill("EMP1");
   await expect(dash.getByText("No matching records.")).toBeVisible();
   await dash.getByPlaceholder("Name or employee ID").clear();
@@ -76,7 +76,7 @@ test("dashboard filters attendance, exports the full selection and opens records
   await expect(dash.getByRole("cell", { name: "EMP1" })).toHaveCount(0);
   await page.setViewportSize({ width: 375, height: 812 });
   await dash.getByText("Back to dashboard").click();
-  await expect(dash.getByText("100%")).toBeVisible();
+  await expect(dash.locator(".dash-pie")).toHaveText("100%");
   await dash.getByText("Kanban board").click();
   await expect(board.getByRole("article")).toHaveCount(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);

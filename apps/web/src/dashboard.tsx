@@ -83,7 +83,7 @@ function Trend({ title, series, work = false }: { title: string; series: Map<str
       }}
       onPointerMove={inspect} onPointerDown={inspect}>
       <defs><linearGradient id={gradient} x2="0" y2="1">
-        <stop stopColor="currentColor" stopOpacity=".19" /><stop offset="1" stopColor="currentColor" stopOpacity=".01" />
+        <stop stopColor="#2d61e9" stopOpacity=".59" /><stop offset="1" stopColor="#285cde" stopOpacity=".16" />
       </linearGradient></defs>
       {[0, 1, 2, 3, 4].map(i => <g key={i}>
         <line x1="50" x2={50 + span} y1={y(step * i)} y2={y(step * i)} stroke="#e2e8f0" strokeDasharray={i ? "4 4" : undefined} />
@@ -93,15 +93,19 @@ function Trend({ title, series, work = false }: { title: string; series: Map<str
         <rect key={key} x={x(i) - barWidth / 2} y={y(value(s, 0))} width={barWidth} height={178 - y(value(s, 0))}
           rx="3" fill="currentColor" opacity={active === i ? 1 : .65} />)
         : lines.map((label, index) => {
-          const points = items.map(([, s], i) => x(i) + "," + y(value(s, index))).join(" ");
+          const path = items.map(([, s], i) => {
+            const end = y(value(s, index));
+            if (!i) return `M${x(i)} ${end}`;
+            const mid = x(i) - stride / 2;
+            return `C${mid} ${y(value(items[i - 1][1], index))} ${mid} ${end} ${x(i)} ${end}`;
+          }).join(" ");
           return <g key={label} className={index ? "completed-series" : undefined}>
-            {!index && <polygon fill={`url(#${gradient})`} points={`${x(0)},178 ${points} ${x(last)},178`} />}
-            <polyline fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round"
-              strokeDasharray={index ? "6 4" : undefined} points={points} />
-            {items.map(([key, s], i) => (i === active || stride > 24) &&
-              <circle key={key} cx={x(i)} cy={y(value(s, index))} r={i === active ? 5 : 3} fill="currentColor" stroke="white" strokeWidth="1.5" />)}
+            <path d={`${path} L${x(last)} 178 L${x(0)} 178 Z`} fill={index ? "#193f9d" : `url(#${gradient})`} opacity={index ? .64 : 1} />
+            <path d={path} fill="none" stroke="currentColor" strokeWidth="2" />
+            <circle cx={x(active)} cy={y(value(stats, index))} r="4" fill="currentColor" stroke="white" strokeWidth="1.5" />
           </g>;
         })}
+      <line x1={x(active)} x2={x(active)} y1="16" y2="178" stroke="#61708d" strokeDasharray="3 4" />
       {Array.from({ length: ticks + 1 }, (_, n) => {
         const i = Math.round(n * last / (ticks || 1));
         const key = items[i][0];
@@ -208,6 +212,93 @@ function BirthdayList({ birthdays }: { birthdays: Birthday[] }) {
   </section>;
 }
 
+function Overview({ people, rows, series, teams, departments, total, from, to, asOf }: {
+  people: Person[]; rows: Entry[]; series: Map<string, Stats>; teams: Map<string, Stats>;
+  departments: Map<string, Stats>; total: Stats; from: string; to: string; asOf: string;
+}) {
+  const active = people.filter(p => p.active).length;
+  const working = people.filter(p => liveStatus(p) === "Working").length;
+  const paused = people.filter(p => liveStatus(p) === "On break").length;
+  const checkedIn = people.filter(p => p.current).length;
+  const complete = people.filter(p => p.completedToday).length;
+  const headcount = new Map<string, { size: number; online: number }>();
+  for (const person of people) {
+    const team = headcount.get(person.team) ?? { size: 0, online: 0 };
+    team.size++;
+    if (person.current) team.online++;
+    headcount.set(person.team, team);
+  }
+  const latest = new Map<string, Entry>();
+  for (const row of rows) {
+    const previous = latest.get(row.id);
+    if (!previous || row.start > previous.start) latest.set(row.id, row);
+  }
+  const recent = [...people].sort((a, b) => {
+    const time = (p: Person) => p.live?.since || latest.get(p.id)?.end || latest.get(p.id)?.start || "";
+    return Number(b.current) - Number(a.current) || time(b).localeCompare(time(a));
+  }).slice(0, 5);
+  const percent = (n: number, count: number) => Math.round(100 * n / (count || 1));
+  const cards = [
+    { name: "Active employees", value: active, suffix: "/ " + people.length, note: checkedIn + " currently checked in",
+      icon: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M17 3a4 4 0 0 1 0 8 M18 15q4 0 4 6",
+      detail: <div className="pulse-tags"><span>{working} working</span><span>{paused} on break</span></div> },
+    { name: "Hours logged", value: hours(total.net), suffix: "hrs",
+      note: total.count ? hours(total.net / total.count) + " h per check-in" : "No check-ins",
+      icon: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 6v6l4 2",
+      detail: <small>{shortDate.format(new Date(from))} – {shortDate.format(new Date(to))} · Net hours</small> },
+    { name: "Shift completion", value: total.count ? percent(total.completed, total.count) + "%" : "—",
+      note: total.completed + " of " + total.count + " check-ins completed",
+      icon: "M3 21V11h4v10z M10 21V7h4v14z M17 21V3h4v18z",
+      detail: <div className="pulse-meter"><i style={{ width: percent(total.completed, total.count) + "%" }} /></div> },
+    { name: "Completed today", value: complete, note: people.filter(p => liveStatus(p) === "Not checked in").length + " yet to check in",
+      icon: "M3 5h18v16H3z M3 10h18 M7 3v4 M17 3v4 M9 15l2 2 4-4",
+      detail: <small>Updated {stamp(asOf)} IST</small> },
+  ];
+  return <>
+    <div className="dash-cards">{cards.map(card => <section className="panel" key={card.name}>
+      <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d={card.icon} /></svg>{card.name}</h2>
+      <strong>{card.value} <span>{card.suffix}</span></strong>
+      <small>{card.note}</small><footer>{card.detail}</footer>
+    </section>)}</div>
+    <div className="pulse-pair">
+      <section className="panel pulse-stream"><h2>Live employee activity <span className="pulse-live">Live · 30s</span></h2>
+        {!recent.length && <p className="muted">No employees match these filters.</p>}
+        {recent.map(person => {
+          const status = liveStatus(person);
+          const entry = latest.get(person.id);
+          return <div key={person.id} className="pulse-person">
+            <b aria-hidden="true">{person.name.trim().split(/\s+/).slice(0, 2).map(n => n[0]).join("")}</b>
+            <div><strong>{person.name}</strong><small>{person.department || "Unassigned"}</small></div>
+            <span className="dash-badge" data-status={status}>{status}</span>
+            <small>{person.team || "Unassigned"}</small>
+            <strong title="Latest shift in selected period">{entry ? hours(entry.net) + " h" : "—"}</strong>
+          </div>;
+        })}
+      </section>
+      <Trend title="Attendance trend" series={series} />
+    </div>
+    <div className="pulse-pair pulse-teams">
+      <section className="panel"><h2>Attendance by team</h2>
+        <div className="table-wrap"><table><thead><tr>
+          <th>Team</th><th>Members</th><th>Checked in now</th><th>Hours logged</th><th>Completion</th>
+        </tr></thead><tbody>{[...teams].sort((a, b) => b[1].net - a[1].net).map(([name, stats]) => {
+          const team = headcount.get(name)!;
+          const rate = percent(stats.completed, stats.count);
+          return <tr key={name}><td>{name || "Unassigned"}</td><td>{team.size}</td><td>{team.online} / {team.size}</td>
+            <td>{hours(stats.net)} h</td><td><div className="pulse-rate"><div className="pulse-meter"><i style={{ width: rate + "%" }} /></div>
+              {stats.count ? rate + "%" : "—"}</div></td></tr>;
+        })}</tbody></table></div>
+        {!teams.size && <p className="muted">No teams match these filters.</p>}
+      </section>
+      <section className="panel"><h2>Hours by department</h2>
+        <div className="pulse-rank">{[...departments].sort((a, b) => b[1].net - a[1].net).map(([name, stats], i) =>
+          <div key={name}><b>{i + 1}</b><span>{name || "Unassigned"}</span><strong>{hours(stats.net)} h</strong></div>)}
+          {!departments.size && <p className="muted">No departments to show.</p>}</div>
+      </section>
+    </div>
+  </>;
+}
+
 export function Dashboard() {
   const today = iso(new Date(Date.now() + 330 * 60000));
   const [rangeStart, setFrom] = useState(today.slice(0, 8) + "01");
@@ -248,18 +339,6 @@ export function Dashboard() {
     add(series.get(period(row.date, group))!, row);
     add(total, row);
   }
-  const cards = [
-    { name: "Total employees", value: people.length, note: people.filter(p => p.active).length + " active employees",
-      icon: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M17 3a4 4 0 0 1 0 8 M18 15q4 0 4 6" },
-    { name: "Currently checked in", value: people.filter(p => p.current).length,
-      note: people.filter(p => liveStatus(p) === "Working").length + " working now · " +
-        people.filter(p => liveStatus(p) === "On break").length + " on break", icon: "M2 12h5l4-9 4 18 3-9h4" },
-    { name: "Completed today", value: people.filter(p => p.completedToday).length,
-      note: people.filter(p => liveStatus(p) === "Not checked in").length + " yet to check in",
-      icon: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M8 12l3 3 5-6" },
-    { name: "Average working hours", value: total.count ? hours(total.net / total.count) + " h" : "—",
-      note: "Per check-in, excluding breaks", icon: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 6v6l4 2" },
-  ];
   const summary = ["Employee ID", "Name", "Department", "Employee type", "Live status", "Check-ins",
     "Completed", "Incomplete", "Working hours", "Checked in (IST)", "Current break", "Break started (IST)"];
   const selected = [...staff.values()].filter(p => segment === "all" || p.category === segment);
@@ -280,7 +359,9 @@ export function Dashboard() {
   const percentage = 100 * total.completed / (total.count || 1);
   function toggle() { setView(view === "summary" ? "records" : "summary"); setPage(0); }
   return <div className="dash">
-    <div className="dash-tools dash-actions">
+    {valid && !error && data && view === "summary" &&
+      <Overview {...{ people, rows, series, teams, departments, total, from, to }} asOf={data.asOf} />}
+    <div id="report-tools" className="dash-tools dash-actions" tabIndex={-1}>
       <button className="primary" onClick={toggle}>{view === "summary" ? "Attendance records" : "Back to dashboard"}</button>
       {!board && <button className="secondary" onClick={() => {
         setBoardDate(rangeEnd || today);
@@ -315,9 +396,6 @@ export function Dashboard() {
         <AttendanceBoard key={boardDate} people={people} rows={rows} asOf={data.asOf} /> : records ? <section className="panel">
         <h2>Attendance records</h2><ReportTable headers={detail} rows={entries} page={page} change={setPage} />
       </section> : <>
-      <div className="dash-cards">{cards.map(({ name, value, note, icon }) => <section className="panel" key={name}>
-        <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>{name}</h2>
-        <strong>{value}</strong><small>{note}</small></section>)}</div>
       <div className="dash-tools dash-summary"><strong>Recorded working time {hours(total.net)} hours</strong>
         <span>Updated {stamp(data.asOf)} IST</span></div>
       {longShifts.length > 0 && <details className="dash-review">
@@ -325,7 +403,7 @@ export function Dashboard() {
         {longShifts.map(r => <p key={r.id + r.date}>{r.id} &middot; {staff.get(r.id)?.name} &middot; {stamp(r.start)} to {r.end ? stamp(r.end) : "still open"} IST</p>)}
       </details>}
       {!rows.length ? <p>No attendance records match these filters.</p> : <div className="dash-charts">
-        <Trend title="Attendance trend" series={series} />
+        <Trend title="Recorded working hours" series={series} work />
         <section className="panel"><h2>Attendance status</h2>
           <div className="dash-pie-wrap">
             <div className="dash-pie" style={{ background: `conic-gradient(#098578 ${percentage}%, #ef953f 0)` }}>
@@ -335,10 +413,9 @@ export function Dashboard() {
           </div>
           <small>Incomplete includes open shifts and breaks.</small>
         </section>
-        <Trend title="Recorded working hours" series={series} work />
-        {data.birthdays && <BirthdayList birthdays={data.birthdays} />}
+
         <Breakdown title="Attendance by department" groups={departments} />
-        <Breakdown title="Attendance by team" groups={teams} />
+        {data.birthdays && <BirthdayList birthdays={data.birthdays} />}
       </div>}
       {!rows.length && data.birthdays && <BirthdayList birthdays={data.birthdays} />}
       <section className="panel" aria-labelledby="employee-activity-title">
