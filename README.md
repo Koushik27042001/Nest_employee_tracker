@@ -1,8 +1,12 @@
 # NEST Workforce
 
+The illustrated employee sign-in is at `/#login`. Company owners use `/#signup` and `/#company-login`. Company registration requires explicit configuration. See [setup and verification](docs/PORTAL_SETUP.md) and [SaaS implementation status](docs/SAAS_IMPLEMENTATION_STATUS.md) before enabling it.
+
 Internal workforce management system for North Eastern Services for Technology India. The employee portal supports sign-in, assigned shift details, attendance, breaks, history, profile, password changes, and sign-out across devices. Signed JWTs authenticate requests, and MongoDB stores employee, attendance, and token revocation data.
 
 ## Development
+
+For Google sign-in, configure [Firebase Authentication and Render](docs/FIREBASE_GOOGLE_SIGN_IN.md).
 
 Requires Node.js 24 or later with npm and a reachable MongoDB database, such as MongoDB Atlas. Vite proxies browser API requests to Express during local development.
 

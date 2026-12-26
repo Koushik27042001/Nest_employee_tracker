@@ -10,11 +10,12 @@ import type { RequestPage } from "./requests";
 
 import { HolidayCalendar } from "./holiday-calendar";
 import { Dashboard } from "./dashboard";
+import { PlatformOverview } from "./company";
 import { ActivityReport } from "./activity";
 import { Payroll, MyPayslips } from "./payroll-ui";
 import { Website } from "./website";
 
-type Page = "Holiday calendar" | "Dashboard" | "Employees" | "Employee activity" | "Payroll" | "My payslips" | "Initial passwords" | "Employee accounts" | "Website Management" | "Workforce" | "Roles" | "My profile" | RequestPage;
+type Page = "Companies" | "Holiday calendar" | "Dashboard" | "Employees" | "Employee activity" | "Payroll" | "My payslips" | "Initial passwords" | "Employee accounts" | "Website Management" | "Workforce" | "Roles" | "My profile" | RequestPage;
 function NavigationIcon({ page }: { page: Page | "My attendance" }) {
   switch (page) {
     case "Dashboard": return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1" /><rect x="13" y="3" width="8" height="5" rx="1" /><rect x="13" y="10" width="8" height="11" rx="1" /><rect x="3" y="13" width="8" height="8" rx="1" /></svg>;
@@ -454,6 +455,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
   const pages: Page[] = [
     ...(canViewEmployees ? ["Employees" as const] : []),
     ...(canViewWorkforce ? ["Dashboard" as const] : []),
+    ...(isSuperAdmin && import.meta.env.VITE_COMPANY_WORKSPACES === "true" ? ["Companies" as const] : []),
     ...(canViewWorkforce ? ["Workforce" as const] : []),
     ...(canProvision && !isSuperAdmin ? ["Employee accounts" as const] : []),
     ...(isHRTools ? ["Employee activity" as const, "Holiday calendar" as const] : []),
@@ -780,6 +782,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
         {notice && <p role="status">{notice}</p>}
         {!isSuperAdmin && page === "Workforce" && <div style={{ marginBottom: "1rem" }}>{attendance}</div>}
         {page === "Dashboard" && canViewWorkforce && <><Dashboard /><Christmas /></>}
+        {page === "Companies" && isSuperAdmin && <PlatformOverview />}
         {page === "Holiday calendar" && isHRTools && <HolidayCalendar editable={!isSuperAdmin && employee.roleKey === "hr"} />}
         {page === "Employee activity" && isHRTools && <ActivityReport />}
         {page === "Payroll" && canUsePayroll && <Payroll employee={employee} />}

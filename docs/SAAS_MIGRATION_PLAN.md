@@ -1,0 +1,7 @@
+# Migration plan
+
+- Keep the current deployment and MONGODB_URI unchanged. Confirm the default database is distinct from the platform and tenant namespaces. Use a staging cluster and a least-privilege account for provisioning. Never point staging at production.
+- Before any production migration, separately authorize an encrypted snapshot, retain its restore point and restore it into a restricted test environment. Record collection counts, unique indexes, outstanding shifts, payroll totals, open requests, file references and role assignments. Do not log individual salaries or credentials.
+- Reserve an immutable organization ID for NEST India. Create the registry in provisioning state, build tenant indexes and run a dry-run mapping with original object IDs. Move workforce data and related references together. Keep public website records, platform roles, revocations and billing separate. Invalidate old sessions at cutover.
+- Rehearse with two isolated databases containing overlapping employee IDs. Compare counts, audit samples, payroll aggregates, exports and attachments. Check interrupted imports can resume without duplicates. Reject unknown memberships, suspended organizations and client-supplied database overrides.
+- Require operator sign-off, a write freeze and final delta verification before switching traffic. Stop on mismatches. Restore previous routing before accepting writes or reconcile post-cutover writes before rollback. Retain the source read-only through acceptance. No production migration is part of this change.

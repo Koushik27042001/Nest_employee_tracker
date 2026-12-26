@@ -12,7 +12,10 @@ import { Management } from "./management";
 import { LoginIllustrations } from "./login-illustrations";
 import { Requests, can } from "./requests";
 import "./styles.css";
+import { PortalFrame, GoogleLogin, Challenge, challengeEnabled } from "./portal";
+import { CompanyAccess, CompanyWorkspace } from "./company";
 import "./login.css";
+import "./portal.css";
 import "./employee-dashboard.css";
 
 type Break = { category: string; startedAt: string; endedAt: string | null };
@@ -47,6 +50,8 @@ function Status({ record }: { record: Attendance | null }) {
 }
 function SignIn({ onLogin, sessionError, retry }: { sessionError: string; retry: () => void; onLogin: (employee: Employee) => void }) {
   const [error, setError] = useState("");
+  const [captcha, setCaptcha] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState<"sign-in" | "password-reset" | null>(null);
   const [notice, setNotice] = useState("");
@@ -73,7 +78,7 @@ function SignIn({ onLogin, sessionError, retry }: { sessionError: string; retry:
       setPending(null);
     }
   }
-  async function signIn(event: FormEvent<HTMLFormElement>) {
+  function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (lock.current) return;
     const data = new FormData(event.currentTarget);
@@ -83,6 +88,11 @@ function SignIn({ onLogin, sessionError, retry }: { sessionError: string; retry:
       setError("Enter your Employee ID or email.");
       return;
     }
+    void authenticate({ identifier, password: data.get("password") });
+  }
+  async function authenticate(credentials: object) {
+    if (lock.current) return;
+    if (challengeEnabled && !captcha) { setError("Complete the security check first."); return; }
     lock.current = true;
     setNotice("");
     setPending("sign-in");
@@ -90,27 +100,19 @@ function SignIn({ onLogin, sessionError, retry }: { sessionError: string; retry:
     try {
       const { token } = await api<{ token: string }>("/auth/csrf-token");
       const result = await api<{ employee: Employee }>("/auth/login", {
-        identifier,
-        password: data.get("password"),
+        ...credentials, captcha: captcha || undefined,
       }, token);
       onLogin(result.employee);
     } catch (cause) {
       setError(message(cause));
+      setCaptcha("");
+      setAttempt(value => value + 1);
     } finally {
       lock.current = false;
       setPending(null);
     }
   }
-  return <main className="login">
-    <Christmas><LoginIllustrations /></Christmas>
-    <section className="login-panel" aria-labelledby="login-title">
-
-      <div className="login-content">
-        <Brand />
-        <header>
-          <h1 id="login-title">Welcome back</h1>
-          <p>Sign in to your CRM &amp; HRMS portal.</p>
-        </header>
+  return <PortalFrame title="Sign In" subtitle="Use your NEST India employee ID or the same email and password you use for NEST Employee Tracker.">
         {sessionError && !error && !notice && !pending && <div role="alert">
           <p className="error">{sessionError}</p>
           <button type="button" className="secondary" onClick={retry}>Retry session</button>
@@ -139,14 +141,16 @@ function SignIn({ onLogin, sessionError, retry }: { sessionError: string; retry:
           }}>{pending === "password-reset" ? "Requesting reset…" : "Forgot password?"}</button>
           {error && <p className="error" role="alert">{error}</p>}
           {notice && <p className="login-notice" role="status">{notice}</p>}
-          <button className="login-submit" disabled={pending !== null}>
+          <Challenge key={attempt} action="login" onToken={setCaptcha} />
+          <button className="login-submit" disabled={pending !== null || (challengeEnabled && !captcha)}>
             {pending === "sign-in" && <span className="login-spinner" aria-hidden="true" />}
             {pending === "sign-in" ? "Signing in…" : <>Sign in<span aria-hidden="true">→</span></>}
           </button>
         </form>
-      </div>
-    </section>
-  </main>;
+        <GoogleLogin onCredential={credential => void authenticate({ credential })} />
+        <div className="auth-links"><p>Don’t have an account? <a href="#signup">Sign Up</a></p>
+          <a href="#company-login">Company owner sign in</a></div>
+  </PortalFrame>;
 }
 
 function ResetPassword({ token }: { token: string }) {
@@ -596,6 +600,12 @@ function App() {
     return () => window.removeEventListener("hashchange", readHash);
   }, []);
   const token = new URLSearchParams(hash.slice(1)).get("reset");
+  if (hash === "#signup" || hash === "#company-login") return <CompanyAccess key={hash} signup={hash === "#signup"} />;
+  if (hash === "#company") return <CompanyWorkspace />;
+  if (hash === "#terms") return <PortalFrame title="Terms of access" subtitle="For the terms that apply to your organization, request a copy of your agreement from NEST India.">
+    <a href="mailto:business@nestindia.net?subject=Portal%20terms%20request">Request terms by email</a>
+    <a href="#login">Return to sign in</a>
+  </PortalFrame>;
   return token ? <ResetPassword key={token} token={token} /> : <AuthenticatedApp />;
 }
 

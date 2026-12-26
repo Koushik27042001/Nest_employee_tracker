@@ -6,6 +6,7 @@ import { jwtAuth } from "./jwt.ts";
 import { AuditLog, Attendance, Employee, LeaveRequest, PasswordResetToken } from "./models.ts";
 import { Activity } from "./hr.ts";
 import { WorkforceRole } from "./management.ts";
+import * as providers from "./portal-auth.ts";
 
 vi.mock("../rate-limit.ts", async importOriginal => ({
   ...await importOriginal<typeof import("../rate-limit.ts")>(),
@@ -23,9 +24,51 @@ const app = createApp(origin, {
     sendPasswordResetEmail: sendResetEmail }),
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   sendResetEmail.mockClear();
+});
+
+it("exchanges an eligible Google credential with Firebase before creating the employee session", async () => {
+  const client = "fixture.apps.googleusercontent.com";
+  vi.stubEnv("GOOGLE_CLIENT_ID", client);
+  vi.stubEnv("FIREBASE_WEB_API_KEY", "");
+  await request(app).get("/api/v1/auth/providers").expect(200, { data: { googleClientId: null } });
+  vi.stubEnv("FIREBASE_WEB_API_KEY", "fixture-key");
+  await request(app).get("/api/v1/auth/providers").expect(200, { data: { googleClientId: client } });
+  const employee = new Employee({ employeeId: "EMP1", name: "Test", email: "employee@example.org", role: "employee", active: true });
+  const csrf = "a".repeat(64);
+  const login = () => request(app).post("/api/v1/auth/login").set({
+    Origin: origin, Cookie: "nest.csrf=" + csrf, "X-CSRF-Token": csrf,
+  }).send({ credential: "google-token" });
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  vi.spyOn(providers, "googleEmail").mockResolvedValue(employee.email);
+  const find = vi.spyOn(Employee, "findOne").mockResolvedValue(employee);
+  const activity = vi.spyOn(Activity, "create").mockResolvedValue({} as never);
+  find.mockResolvedValueOnce(null);
+  await login().expect(401);
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(find).toHaveBeenCalledWith(expect.objectContaining({ role: "employee", active: true, suspended: { $ne: true } }));
+  const account = { email: employee.email, emailVerified: true, providerId: "google.com", localId: "uid", idToken: "firebase-token" };
+  for (const invalid of [{ email: "another@example.org" }, { providerId: "password" }, { emailVerified: false }, { needConfirmation: true }]) {
+    fetcher.mockResolvedValueOnce(Response.json({ ...account, ...invalid }));
+    const denied = await login().expect(401);
+    expect(denied.headers["set-cookie"]).toBeUndefined();
+  }
+  fetcher.mockRejectedValueOnce(new Error("unavailable"));
+  await login().expect(503);
+  expect(activity).not.toHaveBeenCalled();
+  fetcher.mockResolvedValueOnce(Response.json({ ...account, refreshToken: "firebase-refresh" }));
+  const result = await login().expect(200);
+  expect(result.headers["set-cookie"]).toEqual(expect.arrayContaining([expect.stringContaining("nest.auth=")]));
+  expect(result.text).not.toContain("firebase-token");
+  expect(result.text).not.toContain("firebase-refresh");
+  const [url, init] = fetcher.mock.calls.at(-1)!;
+  expect(url.toString()).toBe("https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=fixture-key");
+  expect(JSON.parse(init.body)).toEqual({ requestUri: origin + "/", returnSecureToken: true,
+    postBody: "id_token=google-token&providerId=google.com" });
 });
 
 it("distinguishes signed-out startup from protected profile requests", async () => {

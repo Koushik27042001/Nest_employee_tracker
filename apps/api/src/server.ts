@@ -17,6 +17,7 @@ import {
 import { workforceRoutes } from "./workforce/routes.ts";
 import { readSuperAdmin } from "./workforce/super-admin.ts";
 import { payrollModels } from "./workforce/payroll.ts";
+import { startPlatform } from "./saas/platform.ts";
 
 const logger = pino();
 const environment = z.object({
@@ -158,6 +159,7 @@ try {
     await Promise.all(indexCreations.slice(i, i + 4).map(createIndexes => createIndexes()));
   }
   if (!draining) {
+    if (process.env.COMPANY_WORKSPACES === "true") await startPlatform();
     indexesReady = true;
     logger.info("Workforce API ready");
   }

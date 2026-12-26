@@ -21,6 +21,9 @@ import { matchesSuperAdmin } from "./super-admin.ts";
 import type { SuperAdminIdentity } from "./super-admin.ts";
 import { attendanceTotals, businessDate } from "./time.ts";
 import { passwordResetEmailConfigured, sendPasswordResetEmail } from "./password-reset-email.ts";
+import { firebaseSignIn, googleClientId, googleEmail, portalChallenge } from "./portal-auth.ts";
+import { mountCompanies } from "../saas/routes.ts";
+import { control } from "../saas/platform.ts";
 
 const passwordInput = z.string().min(1).refine((value) => Buffer.byteLength(value) <= 72);
 const authInput = z.object({
@@ -244,7 +247,26 @@ export function workforceRoutes(options: {
   const loginAccountLimit = sharedRateLimit("login-account", 15, 15 * 60_000, loginMessage, {
     keyGenerator: (_request, response) => response.locals.loginKey,
   });
-  router.post("/auth/login", loginSourceLimit, async (request, response, next) => {
+  const companies = process.env.COMPANY_WORKSPACES === "true";
+  if (companies) mountCompanies(router, options.origin, options.secret, cookie);
+  else router.use("/company", (_request, response) => response.status(503).json({
+    error: { code: "COMPANY_DISABLED", message: "Company registration is not enabled on this installation. Contact NEST India for access." },
+  }));
+  router.get("/auth/providers", (_request, response) => {
+    response.json({ data: { googleClientId: googleClientId() } });
+  });
+  router.post("/auth/login", loginSourceLimit, portalChallenge(options.origin, "login"), async (request, response, next) => {
+    const google = z.object({ credential: z.string().min(1).max(8192) }).strict().safeParse(request.body);
+    if (google.success) {
+      const email = googleClientId() && await googleEmail(google.data.credential);
+      if (!email) return response.status(401).json({ error: { code: "GOOGLE_LOGIN", message: "Google sign-in could not be verified. Use your password instead." } });
+      const employee = await Employee.findOne({ email, role: "employee", active: true, archived: { $ne: true },
+        suspended: { $ne: true }, activationRequired: { $ne: true } });
+      response.locals.loginEmployee = employee;
+      response.locals.googleCredential = google.data.credential;
+      response.locals.loginKey = employee ? `employee:${employee.id}` : `identifier:${email}`;
+      return next();
+    }
     const input = authInput.safeParse(request.body);
     if (!input.success) return response.status(invalid.status).json(invalid.body);
     const { identifier } = input.data;
@@ -257,9 +279,19 @@ export function workforceRoutes(options: {
     next();
   }, loginAccountLimit, async (_request, response) => {
     const employee: InstanceType<typeof Employee> | null = response.locals.loginEmployee;
-    const { password }: z.infer<typeof authInput> = response.locals.loginInput;
-    const verified = await bcrypt.compare(password, employee?.passwordHash ?? dummyHash);
-    if (!verified || !employee?.active || employee.activationRequired) {
+    if (response.locals.googleCredential) {
+      const result = employee?.active && employee.role === "employee" && !employee.suspended && !employee.archived && !employee.activationRequired
+        ? await firebaseSignIn(response.locals.googleCredential, employee.email, options.origin) : "denied";
+      if (result === "unavailable") return response.status(503).json({
+        error: { code: "FIREBASE_UNAVAILABLE", message: "Google sign-in is temporarily unavailable. Use your password instead." },
+      });
+      if (result !== "verified") return response.status(401).json({
+        error: { code: "GOOGLE_LOGIN", message: "Use the Google account linked to your active employee email." },
+      });
+    } else if (!await bcrypt.compare(response.locals.loginInput.password, employee?.passwordHash ?? dummyHash)) {
+      return response.status(401).json({ error: { code: "INVALID_CREDENTIALS", message: "Employee ID, email, or password is incorrect." } });
+    }
+    if (!employee?.active || employee.activationRequired) {
       return response.status(401).json({ error: { code: "INVALID_CREDENTIALS", message: "Employee ID, email, or password is incorrect." } });
     }
     if (employee.role === "super-admin" && !matchesSuperAdmin(options.superAdmin, employee)) {
@@ -303,6 +335,19 @@ export function workforceRoutes(options: {
   router.get(["/auth/session", "/auth/me"], async (_request, response) => {
     const employee: InstanceType<typeof Employee> = response.locals.employee;
     response.json({ data: { ...employeeProfile(employee), ...await workforceAccess(employee) } });
+  });
+  if (companies) router.get("/admin/companies", async (_request, response) => {
+    if (response.locals.employee.role !== "super-admin") return response.sendStatus(403);
+    const store = control();
+    const now = new Date();
+    const [total, trial, paid, suspended, recent] = await Promise.all([
+      store.Organization.countDocuments(),
+      store.Subscription.countDocuments({ status: "trial", endsAt: { $gt: now } }),
+      store.Subscription.countDocuments({ status: "paid", endsAt: { $gt: now } }),
+      store.Organization.countDocuments({ status: "suspended" }),
+      store.Organization.find().select("name status createdAt").sort({ createdAt: -1 }).limit(25).lean(),
+    ]);
+    response.json({ data: { total, trial, paid, suspended, recent } });
   });
   router.get("/admin/status", (_request, response) => {
     const employee: InstanceType<typeof Employee> = response.locals.employee;

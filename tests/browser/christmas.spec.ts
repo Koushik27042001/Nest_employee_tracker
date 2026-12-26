@@ -42,6 +42,7 @@ test("Christmas greeting follows December in India and respects motion preferenc
   user = "";
   await page.clock.setFixedTime(new Date("2026-12-31T18:30:00Z"));
   await page.reload();
-  await expect(page.locator(".login-art canvas")).toBeVisible();
+  await expect(page.locator(".portal-art img")).toHaveCount(2);
+  await expect(page.locator(".portal-art img").first()).toBeVisible();
   await expect(greeting).toHaveCount(0);
 });

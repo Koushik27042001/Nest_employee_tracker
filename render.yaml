@@ -28,6 +28,10 @@ services:
         value: gemini-3.6-flash
       - key: TURNSTILE_SECRET
         sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: FIREBASE_WEB_API_KEY
+        sync: false
       - key: WEBSITE_REVIEW_EMPLOYEES
         sync: false
       - key: RESEND_API_KEY

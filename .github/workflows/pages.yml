@@ -32,6 +32,8 @@ jobs:
       - run: npm run typecheck -w @nest/web
       - run: npm exec -w @nest/web -- vite build --base "${{ steps.pages.outputs.base_path }}/"
         env:
+          VITE_PORTAL_TURNSTILE_SITE_KEY: ${{ vars.VITE_PORTAL_TURNSTILE_SITE_KEY }}
+          VITE_COMPANY_WORKSPACES: ${{ vars.VITE_COMPANY_WORKSPACES }}
           VITE_API_ORIGIN: ${{ startsWith(steps.pages.outputs.base_url, 'https://koushik27042001.github.io/') && 'https://nest-employee-tracker.onrender.com' || vars.VITE_API_ORIGIN || 'https://nest-employee-tracker.onrender.com' }}
       - uses: actions/upload-pages-artifact@v3
         with:
