@@ -54,16 +54,22 @@ export function CompanyAccess({ signup }: { signup: boolean }) {
     subtitle={!signup ? "Use your company owner email and password." : sent
       ? "Enter the code sent to your company email within 10 minutes and complete your profile."
       : "Register your company for a seven-day trial. We’ll verify your work email first."}>
+    {signup && <div className="signup-progress" aria-label={sent ? "Step 2 of 2" : "Step 1 of 2"}>
+      <span aria-current={!sent ? "step" : undefined}>1. Verify email</span>
+      <span aria-current={sent ? "step" : undefined}>2. Company details</span>
+    </div>}
     <form onSubmit={submit} aria-busy={busy}>
-      <label>Company email<input name="email" type="email" required autoComplete="email" maxLength={180}
-        readOnly={sent} value={email} onChange={e => setEmail(e.target.value.trim())} /></label>
+      <label>Company email<span className="login-input">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="m4 7 8 6 8-6" /></svg>
+        <input placeholder="you@company.com" name="email" type="email" required autoComplete="email" maxLength={180}
+        readOnly={sent} value={email} onChange={e => setEmail(e.target.value.trim())} /></span></label>
       {sent && <>
-        <label>Verification code<input name="code" required inputMode="numeric" pattern="[0-9]{8}" maxLength={8} autoComplete="one-time-code" /></label>
+        <label>Verification code<input name="code" placeholder="8-digit code" required inputMode="numeric" pattern="[0-9]{8}" maxLength={8} autoComplete="one-time-code" /></label>
         <button className="login-forgot" type="button" disabled={busy} onClick={() => { setSent(false); setError(""); }}>Change email or request another code</button>
         <div className="company-fields">{fields.map(([name, label]) =>
           <label key={name}>{label}<input name={name} type={name === "phone" ? "tel" : "text"} required maxLength={name === "phone" ? 25 : 180} /></label>)}</div>
       </>}
-      {(!signup || sent) && <label>Password<input name="password" type="password" required minLength={14} maxLength={72}
+      {(!signup || sent) && <label>Password<input name="password" placeholder={signup ? "Create a password" : "Enter your password"} type="password" required minLength={14} maxLength={72}
         autoComplete={signup ? "new-password" : "current-password"} />{signup && <small>Use at least 14 characters, up to 72 bytes.</small>}</label>}
       {challenge && <Challenge key={attempt} action={signup ? "signup" : "company"} onToken={setCaptcha} />}
       {error && <p role="alert" className="error">{error}</p>}

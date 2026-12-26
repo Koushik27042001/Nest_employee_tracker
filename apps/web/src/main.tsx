@@ -9,7 +9,6 @@ import { EmployeeAvatar, EmployeeProfile } from "./employee-profile";
 import { useEarlyExit } from "./early-exit";
 import { MyPayslips } from "./payroll-ui";
 import { Management } from "./management";
-import { LoginIllustrations } from "./login-illustrations";
 import { Requests, can } from "./requests";
 import "./styles.css";
 import { PortalFrame, GoogleLogin, Challenge, challengeEnabled } from "./portal";
@@ -112,7 +111,8 @@ function SignIn({ onLogin, sessionError, retry }: { sessionError: string; retry:
       setPending(null);
     }
   }
-  return <PortalFrame title="Sign In" subtitle="Use your NEST India employee ID or the same email and password you use for NEST Employee Tracker.">
+  return <>
+    <PortalFrame title="Sign In" subtitle="Sign in with your NEST India employee ID or the email and password you use for NEST Employee Tracker.">
         {sessionError && !error && !notice && !pending && <div role="alert">
           <p className="error">{sessionError}</p>
           <button type="button" className="secondary" onClick={retry}>Retry session</button>
@@ -144,13 +144,15 @@ function SignIn({ onLogin, sessionError, retry }: { sessionError: string; retry:
           <Challenge key={attempt} action="login" onToken={setCaptcha} />
           <button className="login-submit" disabled={pending !== null || (challengeEnabled && !captcha)}>
             {pending === "sign-in" && <span className="login-spinner" aria-hidden="true" />}
-            {pending === "sign-in" ? "Signing in…" : <>Sign in<span aria-hidden="true">→</span></>}
+            {pending === "sign-in" ? "Signing in…" : "Sign in"}
           </button>
         </form>
         <GoogleLogin onCredential={credential => void authenticate({ credential })} />
         <div className="auth-links"><p>Don’t have an account? <a href="#signup">Sign Up</a></p>
           <a href="#company-login">Company owner sign in</a></div>
-  </PortalFrame>;
+    </PortalFrame>
+    <div className="portal-season"><Christmas /></div>
+  </>;
 }
 
 function ResetPassword({ token }: { token: string }) {
@@ -188,15 +190,8 @@ function ResetPassword({ token }: { token: string }) {
     }
   }
 
-  return <main className="login">
-    <LoginIllustrations />
-    <section className="login-panel" aria-labelledby="reset-title">
-      <div className="login-content">
-        <Brand />
-        <header>
-          <h1 id="reset-title">{complete ? "Password updated" : "Set a new password"}</h1>
-          <p>{complete ? "Your password has been changed. Sign in with your new password." : "Choose a new password for your workforce account."}</p>
-        </header>
+  return <PortalFrame title={complete ? "Password updated" : "Set a new password"}
+    subtitle={complete ? "Your password has been changed. Sign in with your new password." : "Choose a new password for your workforce account."}>
         {complete ? <a className="login-forgot" href={window.location.pathname}>Return to sign in</a> : <form onSubmit={submit} aria-busy={pending}>
           <label htmlFor="reset-new-password">New password</label>
           <div className="login-input">
@@ -212,9 +207,7 @@ function ResetPassword({ token }: { token: string }) {
             {pending ? "Updating password…" : "Update password"}
           </button>
         </form>}
-      </div>
-    </section>
-  </main>;
+  </PortalFrame>;
 }
 
 const pages = ["Overview", "My attendance", "My breaks", "My payslips", "Leave requests", "Support tickets", "My profile"] as const;
@@ -600,7 +593,8 @@ function App() {
     return () => window.removeEventListener("hashchange", readHash);
   }, []);
   const token = new URLSearchParams(hash.slice(1)).get("reset");
-  if (hash === "#signup" || hash === "#company-login") return <CompanyAccess key={hash} signup={hash === "#signup"} />;
+  const signup = hash === "#signup" || (!hash && /^\/signup\/?$/.test(window.location.pathname));
+  if (signup || hash === "#company-login") return <CompanyAccess key={hash} signup={signup} />;
   if (hash === "#company") return <CompanyWorkspace />;
   if (hash === "#terms") return <PortalFrame title="Terms of access" subtitle="For the terms that apply to your organization, request a copy of your agreement from NEST India.">
     <a href="mailto:business@nestindia.net?subject=Portal%20terms%20request">Request terms by email</a>

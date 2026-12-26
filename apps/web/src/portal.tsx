@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Christmas } from "./christmas";
 import { api } from "./api";
 
 const scripts = new Map<string, Promise<void>>();
@@ -50,7 +49,7 @@ export function Challenge({ action, onToken }: { action: string; onToken: (value
       if (widget !== undefined) window.turnstile.remove(widget);
     };
   }, [action, onToken]);
-  return sitekey ? <><div ref={mount} />{failed && <p className="error" role="alert">Security check unavailable. Refresh to retry.</p>}</> : null;
+  return sitekey ? <><div className="portal-challenge" ref={mount} />{failed && <p className="error" role="alert">Security check unavailable. Refresh to retry.</p>}</> : null;
 }
 
 export function GoogleLogin({ onCredential }: { onCredential: (credential: string) => void }) {
@@ -89,6 +88,11 @@ export function GoogleLogin({ onCredential }: { onCredential: (credential: strin
 
 export function PortalFrame({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   const base = import.meta.env.BASE_URL;
+  useEffect(() => {
+    const previous = document.title;
+    document.title = title + " | NEST India";
+    return () => { document.title = previous; };
+  }, [title]);
   return <main className="portal">
     <div className="portal-art"><img src={base + "login/portal-1.webp"} alt="" width="2048" height="2048" /></div>
     <section className="login-panel" aria-labelledby="portal-title">
@@ -101,6 +105,5 @@ export function PortalFrame({ title, subtitle, children }: { title: string; subt
       </div>
     </section>
     <div className="portal-art"><img src={base + "login/portal-2.webp"} alt="" width="2048" height="2048" /></div>
-    <div className="portal-season"><Christmas /></div>
   </main>;
 }

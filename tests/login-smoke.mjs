@@ -29,6 +29,7 @@ try {
       return route.fulfill({ status: 401, json: { error: { message: "Sign-in failed" } } });
     });
     await page.goto("https://portal.example.org/");
+    await page.getByRole("button", { name: "Retry session" }).click();
     await page.locator("#login-identifier").fill("TEST");
     await page.locator("#login-password").fill("test-password");
     const button = page.locator(".login-submit");
