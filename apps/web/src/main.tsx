@@ -562,9 +562,11 @@ function AuthenticatedApp() {
     const assistant = document.createElement("nest-aegis");
     assistant.setAttribute("endpoint", apiUrl("/aegis"));
     assistant.setAttribute("surface", identity ? "portal" : "login");
-    document.body.append(assistant);
+    const toolbar = identity && document.querySelector(".workspace .topbar");
+    if (toolbar) toolbar.insertBefore(assistant, toolbar.lastElementChild);
+    else document.body.append(assistant);
     return () => assistant.remove();
-  }, [identity]);
+  }, [identity, personal]);
 
   // An empty root keeps the startup indicator in index.html visible.
   if (employee === undefined && !error) return null;

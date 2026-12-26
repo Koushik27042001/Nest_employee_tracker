@@ -11,6 +11,7 @@ const employeeSchema = new Schema({
   workforceRole: { type: String },
   active: { type: Boolean, required: true, default: true },
   archived: Boolean,
+  suspended: Boolean,
   authVersion: { type: Number, required: true, default: 0 },
   department: { type: String, required: true },
   team: { type: String, required: true },

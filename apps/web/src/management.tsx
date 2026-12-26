@@ -44,8 +44,34 @@ type Directory = {
 };
 type EmployeeRow = {
   employeeId: string; name: string; email: string; department: string; team: string;
-  designation?: string; active: boolean;
+  designation?: string; active: boolean; suspended?: boolean;
 };
+const accessActions = {
+  suspend: { label: "Suspend", success: "Account suspended.", description: "This ends all sessions and blocks sign-in until you reactivate the account." },
+  reactivate: { label: "Reactivate", success: "Account reactivated.", description: "This employee will be able to sign in again." },
+  delete: { label: "Delete", success: "Account deleted from the directory.", description: "This permanently removes access and hides the account from the directory. Historical records are retained. The employee ID and email remain reserved." },
+};
+type AccessChange = { person: EmployeeRow; action: keyof typeof accessActions };
+
+function AccessDialog({ change, cancel, confirm }: { change: AccessChange; cancel: () => void; confirm: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const { person, action } = change;
+  const { label, description } = accessActions[action];
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  return <dialog ref={dialog} aria-labelledby="access-title" onCancel={cancel} className="access-dialog">
+    <h2 id="access-title">{label} account?</h2>
+    <p><strong>{person.name} · {person.employeeId}</strong><br />{person.email}</p>
+    <p>{description}</p>
+    <div className="actions">
+      <button className="secondary" onClick={cancel}>Cancel</button>
+      <button className={action === "delete" ? "secondary delete-confirm" : "primary"} onClick={confirm}>{label} account</button>
+    </div>
+  </dialog>;
+}
 type ReportingManagerOption = {
   employeeId: string; name: string; department: string; team: string;
 };
@@ -446,6 +472,7 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
   const [directory, setDirectory] = useState<Directory | null>(null);
   const [rosterPage, setRosterPage] = useState(1);
   const [employeeDirectory, setEmployeeDirectory] = useState<EmployeeDirectory | null>(null);
+  const [accessChange, setAccessChange] = useState<AccessChange | null>(null);
   const [employeePage, setEmployeePage] = useState(1);
   const [reportingManagers, setReportingManagers] = useState<ReportingManagerOption[]>([]);
   const [directorySearch, setDirectorySearch] = useState("");
@@ -693,6 +720,21 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
 
   return <div className={`workspace${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     {exit.dialog}
+    {isSuperAdmin && accessChange && <AccessDialog change={accessChange} cancel={() => setAccessChange(null)}
+      confirm={() => {
+        const { person, action } = accessChange;
+        setAccessChange(null);
+        void submit("/admin/employees/" + encodeURIComponent(person.employeeId) + "/access",
+          { action }, "POST", accessActions[action].success, undefined, () => {
+            if (action === "delete" && selectedEmployeeId === person.employeeId) {
+              setSelectedEmployeeId("");
+              setEmployeeDetails(null);
+            }
+            if (employeeDirectory?.rows.length === 1 && (action === "delete" || appliedDirectoryStatus)) {
+              setEmployeePage(value => Math.max(1, value - 1));
+            }
+          });
+      }} />}
     <aside className="sidebar">
       <div className="brand"><img src={`${import.meta.env.BASE_URL}NEST_India_Logo.svg`} width={1454} height={465} alt="NEST India" /></div>
       <button className="sidebar-toggle" aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -773,14 +815,23 @@ export function Management({ employee, onLogout, onProfileUpdate, onPersonal, at
           {employeeDirectory && <>
             <p className="muted">{employeeDirectory.total} employee{employeeDirectory.total === 1 ? "" : "s"} found.</p>
             {employeeDirectory.rows.length ? <div className="table-wrap"><table>
-              <thead><tr><th>Employee</th><th>Department</th><th>Team</th><th>Designation</th><th>Status</th><th>Details</th></tr></thead>
+              <thead><tr><th>Employee</th><th>Department</th><th>Team</th><th>Designation</th><th>Status</th><th>Actions</th></tr></thead>
               <tbody>{employeeDirectory.rows.map(row => <tr key={row.employeeId}>
                 <td>{row.name} · {row.employeeId}<div className="muted">{row.email}</div></td>
                 <td>{row.department}</td><td>{row.team}</td><td>{row.designation || "—"}</td>
-                <td>{row.active ? "Active" : "Inactive"}</td>
-                <td><button className="secondary" onClick={() => { setError(""); setSelectedEmployeeId(row.employeeId); }}>
+                <td><span className={"status " + (row.suspended ? "on-break" : row.active ? "working" : "")}>
+                  {row.suspended ? "Suspended" : row.active ? "Active" : "Inactive"}</span></td>
+                <td><div className="account-actions"><button className="ghost" onClick={() => { setError(""); setSelectedEmployeeId(row.employeeId); }}>
                   {selectedEmployeeId === row.employeeId ? "Refresh details" : "View details"}
-                </button></td>
+                </button>
+                {isSuperAdmin && row.employeeId !== employee.employeeId && <>
+                  {(row.active || row.suspended) && <button disabled={busy} className="ghost"
+                    onClick={() => setAccessChange({ person: row, action: row.suspended ? "reactivate" : "suspend" })}>
+                    {row.suspended ? "Reactivate" : "Suspend"}</button>}
+                  <button disabled={busy} className="ghost delete-account"
+                    onClick={() => setAccessChange({ person: row, action: "delete" })}>Delete</button>
+                </>}
+                </div></td>
               </tr>)}</tbody>
             </table></div> : <p className="muted">No employees match these filters.</p>}
             <div className="actions">

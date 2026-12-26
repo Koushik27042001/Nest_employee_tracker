@@ -161,7 +161,24 @@ input, select, textarea { min-width: 0; padding: .65rem .75rem; border: 1px soli
 .command-hint { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .35rem .8rem; color: var(--muted); font-size: .78rem; }
 .command-close { justify-self: end; padding: .45rem .8rem; border: 1px solid var(--border); border-radius: .4rem; background: #fff; color: var(--navy); }
 .separator { margin: 0 .25rem; color: #8799ad; }
-.main { max-width: 83rem; margin-inline: auto; padding: clamp(1rem, 3vw, 2.5rem); }
+.workspace > .content, .main, .main > *, .overview-grid > *, .main label { min-width: 0; }
+.main { max-width: 88rem; margin-inline: auto; padding: clamp(1rem, 2.2vw, 2rem); overflow-wrap: anywhere; }
+.main :where(input, select, textarea, button, .table-wrap, .actions > *) { max-width: 100%; }
+.main .panel { box-shadow: 0 2px 5px #19355806, 0 1px 2px #19355804; }
+.main h1 { font-size: clamp(1.65rem, 2.3vw, 2rem); letter-spacing: -.035em; }
+.main .page-title { flex-wrap: wrap; margin-bottom: 1.1rem; }
+.workspace .topbar { z-index: 5; padding-inline: clamp(1rem, 2.2vw, 2rem); }
+.workspace .topbar > button:last-child { flex: none; }
+.workspace .sidebar nav button .nav-label { white-space: normal; overflow-wrap: anywhere; }
+.workspace .sidebar nav { grid-template-columns: minmax(0,1fr); }
+.workspace .sidebar .brand { margin-bottom: 1rem; }
+.workspace .sidebar-toggle { font-size: .82rem; }
+.workspace .sidebar-foot { min-width: 0; }
+.workspace .sidebar-foot > div:last-child { min-width: 0; }
+.workspace .main tbody tr:hover { background: #f6f9fd; }
+.main .table-wrap { min-width: 0; }
+.main .panel :where(input, textarea) { border-radius: .6rem; border-color: #c5d1de; }
+.main .panel :where(input, select, textarea):focus-visible { outline: 3px solid #3565c026; outline-offset: 0; border-color: #3565c0; }
 .page-title { display: flex; justify-content: space-between; align-items: end; gap: .75rem; margin-bottom: 1.5rem; }
 .date { margin-bottom: .5rem; }
 .timezone { white-space: nowrap; color: var(--muted); font: 600 .8rem ui-monospace, monospace; }
@@ -312,10 +329,17 @@ th { color: var(--muted); }
 tbody tr:last-child td { border-bottom: 0; }
 dialog { width: min(29rem, calc(100% - 2rem)); padding: 1.5rem; border: 1px solid var(--border); border-radius: .75rem; color: var(--navy); }
 dialog::backdrop { background: #142536a6; }
+.account-actions { display: flex; gap: .4rem; flex-wrap: wrap; min-width: 10rem; }
+.account-actions .ghost { padding-inline: .65rem; font-size: .8rem; }
+.account-actions .delete-account { color: #ad2424; border-color: #f1cccc; }
+.access-dialog { overflow-wrap: anywhere; }
+.access-dialog .actions { justify-content: flex-end; }
+.access-dialog .delete-confirm { background: #b42318; color: white; border-color: transparent; }
+.access-dialog .delete-confirm:hover { background: #921d14; }
 dialog p { margin-top: .65rem; line-height: 1.5; }
 @media (max-width: 56rem) {
   .workspace { grid-template-columns: 12rem minmax(0, 1fr); }
-  .overview-grid { grid-template-columns: 1fr; }
+  .overview-grid { grid-template-columns: minmax(0,1fr); }
 }
 @media (max-width: 40rem) {
   .topbar > span { display: none; }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { download, useReport } from "./activity";
 import "./dashboard.css";
 
@@ -34,32 +34,97 @@ function period(date: string, grouping: string) {
   return iso(new Date(d.getTime() - (d.getUTCDay() + 6) % 7 * day));
 }
 
+const shortDate = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
+const monthDate = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", month: "short", year: "2-digit" });
+const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
 function Trend({ title, series, work = false }: { title: string; series: Map<string, Stats>; work?: boolean }) {
+  const plot = useRef<SVGSVGElement>(null);
+  const gradient = useId();
+  const [width, setWidth] = useState(480);
+  const [cursor, setCursor] = useState<number | null>(null);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)));
+    observer.observe(plot.current!);
+    return () => observer.disconnect();
+  }, []);
   const items = [...series];
   const lines = work ? ["Working hours"] : ["Check-ins", "Completed"];
   const value = (s: Stats, i: number) => work ? s.net / 3600000 : i ? s.completed : s.count;
-  const step = Math.max(1, Math.ceil(Math.max(...items.map(([, s]) => value(s, 0))) / 4));
-  const x = (i: number) => items.length === 1 ? 274 : 46 + 456 * i / (items.length - 1);
-  const y = (v: number) => 164 - v * 36 / step;
-  return <section className="panel"><h2>{title}</h2>
-    <div className="dash-key">{lines.map(label => <span key={label}>{label}</span>)}</div>
-    <svg viewBox="0 0 548 198" role="img" aria-label={title}>
+  const peak = Math.max(...items.map(([, s]) => value(s, 0)));
+  const step = work && peak < 4 ? Math.max(.1, Math.ceil(peak * 2.5) / 10) : Math.max(1, Math.ceil(peak / 4));
+  const last = items.length - 1;
+  const span = Math.max(1, width - 84);
+  const stride = span / Math.max(1, work ? items.length : last);
+  const x = (i: number) => 50 + (last ? stride * (work ? i + .5 : i) : span / 2);
+  const y = (v: number) => 178 - v * 40 / step;
+  const ticks = Math.min(last, Math.max(1, Math.floor((work && last ? span - stride : span) / 72)));
+  const active = Math.min(cursor ?? last, last);
+  const [date, stats] = items[active];
+  const readout = [date, ...lines.map((label, j) => label + " " + value(stats, j).toFixed(work ? 1 : 0))].join(" · ");
+  const barWidth = Math.min(36, stride * .72);
+  function inspect(event: React.PointerEvent<SVGSVGElement>) {
+    const offset = event.clientX - event.currentTarget.getBoundingClientRect().left;
+    setCursor(Math.max(0, Math.min(last, Math.round((offset - x(0)) / stride))));
+  }
+  return <section className="panel dash-trend">
+    <div className="dash-tools"><h2>{title}</h2>
+      <div className="dash-key">{lines.map(label => <span key={label}>{label}</span>)}</div>
+    </div>
+    <svg ref={plot} viewBox={`0 0 ${width} 212`} role="slider" tabIndex={0} aria-label={title}
+      aria-valuemin={1} aria-valuemax={items.length} aria-valuenow={active + 1} aria-valuetext={readout}
+      onKeyDown={event => {
+        if (event.key === "ArrowLeft") setCursor(Math.max(0, active - 1));
+        else if (event.key === "ArrowRight") setCursor(Math.min(last, active + 1));
+        else if (event.key === "Home") setCursor(0);
+        else if (event.key === "End") setCursor(last);
+        else return;
+        event.preventDefault();
+      }}
+      onPointerMove={inspect} onPointerDown={inspect}>
+      <defs><linearGradient id={gradient} x2="0" y2="1">
+        <stop stopColor="currentColor" stopOpacity=".19" /><stop offset="1" stopColor="currentColor" stopOpacity=".01" />
+      </linearGradient></defs>
       {[0, 1, 2, 3, 4].map(i => <g key={i}>
-        <line x1="46" x2="502" y1={y(step * i)} y2={y(step * i)} stroke="#dce4ec" />
-        <text x="38" y={y(step * i) + 4} textAnchor="end">{step * i}</text>
+        <line x1="50" x2={50 + span} y1={y(step * i)} y2={y(step * i)} stroke="#e2e8f0" strokeDasharray={i ? "4 4" : undefined} />
+        <text x="42" y={y(step * i) + 4} textAnchor="end">{compact.format(step * i)}</text>
       </g>)}
-      {lines.map((label, index) => <polyline key={label} fill="none" stroke={index ? "#098578" : "#3565c0"}
-        strokeWidth="3" strokeDasharray={index ? "6 3" : undefined}
-        points={items.map(([, s], i) => x(i) + "," + y(value(s, index))).join(" ")} />)}
-      {items.map(([key, s], i) => <g key={key}>
-        {lines.map((label, j) => <circle key={label} cx={x(i)} cy={y(value(s, j))} r={items.length > 60 ? 1 : 3} fill={j ? "#098578" : "#3565c0"} />)}
-        {(i === 0 || i === items.length - 1 || (items.length > 2 && i === Math.floor(items.length / 2))) &&
-          <text x={x(i)} y="188" textAnchor="middle">{key}</text>}
-        <rect tabIndex={0} x={x(i) - 228 / Math.max(items.length - 1, 1)} width={456 / Math.max(items.length - 1, 1)} height="168" fill="transparent">
-          <title>{key + " · " + lines.map((label, j) => label + " " + value(s, j).toFixed(work ? 1 : 0)).join(" · ")}</title>
-        </rect>
-      </g>)}
+      {work ? items.map(([key, s], i) =>
+        <rect key={key} x={x(i) - barWidth / 2} y={y(value(s, 0))} width={barWidth} height={178 - y(value(s, 0))}
+          rx="3" fill="currentColor" opacity={active === i ? 1 : .65} />)
+        : lines.map((label, index) => {
+          const points = items.map(([, s], i) => x(i) + "," + y(value(s, index))).join(" ");
+          return <g key={label} className={index ? "completed-series" : undefined}>
+            {!index && <polygon fill={`url(#${gradient})`} points={`${x(0)},178 ${points} ${x(last)},178`} />}
+            <polyline fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round"
+              strokeDasharray={index ? "6 4" : undefined} points={points} />
+            {items.map(([key, s], i) => (i === active || stride > 24) &&
+              <circle key={key} cx={x(i)} cy={y(value(s, index))} r={i === active ? 5 : 3} fill="currentColor" stroke="white" strokeWidth="1.5" />)}
+          </g>;
+        })}
+      {Array.from({ length: ticks + 1 }, (_, n) => {
+        const i = Math.round(n * last / (ticks || 1));
+        const key = items[i][0];
+        return <text key={key} x={x(i)} y="202" textAnchor="middle">
+          {(key.length === 7 ? monthDate : shortDate).format(new Date(key))}
+        </text>;
+      })}
     </svg>
+    <div className="dash-readout">{readout}</div>
+  </section>;
+}
+
+function Breakdown({ title, groups }: { title: string; groups: Map<string, Stats> }) {
+  const sorted = [...groups].sort((a, b) => b[1].count - a[1].count);
+  const max = Math.max(1, sorted[0]?.[1].count ?? 0);
+  return <section className="panel"><h2>{title}</h2>
+    <div className="dash-key dept"><span>Completed</span><span>Incomplete</span></div>
+    <div className="dash-bars">{sorted.map(([name, d]) => <div key={name}>
+      <div className="dash-tools"><strong>{name || "Unassigned"}</strong>
+        <small>{d.completed} completed · {d.count - d.completed} incomplete</small></div>
+      <div className="dash-bar"><i style={{ width: d.completed / max * 100 + "%" }} />
+        <i style={{ width: (d.count - d.completed) / max * 100 + "%" }} /></div>
+    </div>)}</div>
   </section>;
 }
 
@@ -184,12 +249,16 @@ export function Dashboard() {
     add(total, row);
   }
   const cards = [
-    ["Total employees", people.length], ["Active employees", people.filter(p => p.active).length],
-    ["Currently checked in", people.filter(p => p.current).length],
-    ["Working now", people.filter(p => liveStatus(p) === "Working").length],
-    ["On break", people.filter(p => liveStatus(p) === "On break").length],
-    ["Completed today", people.filter(p => p.completedToday).length],
-    ["Average working hours", hours(total.net / (total.count || 1))],
+    { name: "Total employees", value: people.length, note: people.filter(p => p.active).length + " active employees",
+      icon: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M17 3a4 4 0 0 1 0 8 M18 15q4 0 4 6" },
+    { name: "Currently checked in", value: people.filter(p => p.current).length,
+      note: people.filter(p => liveStatus(p) === "Working").length + " working now · " +
+        people.filter(p => liveStatus(p) === "On break").length + " on break", icon: "M2 12h5l4-9 4 18 3-9h4" },
+    { name: "Completed today", value: people.filter(p => p.completedToday).length,
+      note: people.filter(p => liveStatus(p) === "Not checked in").length + " yet to check in",
+      icon: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M8 12l3 3 5-6" },
+    { name: "Average working hours", value: total.count ? hours(total.net / total.count) + " h" : "—",
+      note: "Per check-in, excluding breaks", icon: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 6v6l4 2" },
   ];
   const summary = ["Employee ID", "Name", "Department", "Employee type", "Live status", "Check-ins",
     "Completed", "Incomplete", "Working hours", "Checked in (IST)", "Current break", "Break started (IST)"];
@@ -208,13 +277,10 @@ export function Dashboard() {
       hours(r.net), r.end ? "Completed" : r.status === "on-break" ? "On break" : "Checked in"];
   });
   const longShifts = data ? rows.filter(row => Date.parse(row.end || data.asOf) - Date.parse(row.start) > day) : [];
-  const max = Math.max(1, ...[...departments.values()].map(d => d.count));
-  const maxTeam = Math.max(1, ...[...teams.values()].map(stats => stats.count));
   const percentage = 100 * total.completed / (total.count || 1);
   function toggle() { setView(view === "summary" ? "records" : "summary"); setPage(0); }
   return <div className="dash">
-    {view === "summary" && data?.birthdays && <BirthdayList birthdays={data.birthdays} />}
-    <div className="dash-tools">
+    <div className="dash-tools dash-actions">
       <button className="primary" onClick={toggle}>{view === "summary" ? "Attendance records" : "Back to dashboard"}</button>
       {!board && <button className="secondary" onClick={() => {
         setBoardDate(rangeEnd || today);
@@ -249,10 +315,11 @@ export function Dashboard() {
         <AttendanceBoard key={boardDate} people={people} rows={rows} asOf={data.asOf} /> : records ? <section className="panel">
         <h2>Attendance records</h2><ReportTable headers={detail} rows={entries} page={page} change={setPage} />
       </section> : <>
-      <div className="dash-cards">{cards.map(([name, value]) => <section className="panel" key={name}>
-        {name}<strong>{value}</strong></section>)}</div>
-      <div className="dash-tools"><strong>Recorded working time {hours(total.net)} hours</strong>
-        <span>Average per check-in, excluding breaks · Updated {stamp(data.asOf)} IST</span></div>
+      <div className="dash-cards">{cards.map(({ name, value, note, icon }) => <section className="panel" key={name}>
+        <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>{name}</h2>
+        <strong>{value}</strong><small>{note}</small></section>)}</div>
+      <div className="dash-tools dash-summary"><strong>Recorded working time {hours(total.net)} hours</strong>
+        <span>Updated {stamp(data.asOf)} IST</span></div>
       {longShifts.length > 0 && <details className="dash-review">
         <summary>{longShifts.length} {longShifts.length === 1 ? "shift exceeds" : "shifts exceed"} 24 hours. Check the recorded times.</summary>
         {longShifts.map(r => <p key={r.id + r.date}>{r.id} &middot; {staff.get(r.id)?.name} &middot; {stamp(r.start)} to {r.end ? stamp(r.end) : "still open"} IST</p>)}
@@ -269,22 +336,11 @@ export function Dashboard() {
           <small>Incomplete includes open shifts and breaks.</small>
         </section>
         <Trend title="Recorded working hours" series={series} work />
-        <section className="panel"><h2>Attendance by department</h2>
-          <div className="dash-key dept"><span>Completed</span><span>Incomplete</span></div>
-          <div className="dash-bars">{[...departments].map(([name, d]) => <div key={name}>
-            <div>{name || "Unassigned"} · {d.completed} completed · {d.count - d.completed} incomplete</div>
-            <div className="dash-bar"><i style={{ width: d.completed / max * 100 + "%" }} /><i style={{ width: (d.count - d.completed) / max * 100 + "%" }} /></div>
-          </div>)}</div>
-        </section>
-        <section className="panel"><h2>Attendance by team</h2>
-          <div className="dash-key dept"><span>Completed</span><span>Incomplete</span></div>
-          <div className="dash-bars">{[...teams].map(([name, stats]) => <div key={name}>
-            <div>{name || "Unassigned"} · {stats.completed} completed · {stats.count - stats.completed} incomplete</div>
-            <div className="dash-bar"><i style={{ width: stats.completed / maxTeam * 100 + "%" }} />
-              <i style={{ width: (stats.count - stats.completed) / maxTeam * 100 + "%" }} /></div>
-          </div>)}</div>
-        </section>
+        {data.birthdays && <BirthdayList birthdays={data.birthdays} />}
+        <Breakdown title="Attendance by department" groups={departments} />
+        <Breakdown title="Attendance by team" groups={teams} />
       </div>}
+      {!rows.length && data.birthdays && <BirthdayList birthdays={data.birthdays} />}
       <section className="panel" aria-labelledby="employee-activity-title">
         <h2 id="employee-activity-title">Employee activity</h2>
         <div className="dash-tools dash-activity-tools">

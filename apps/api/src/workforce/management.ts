@@ -317,6 +317,49 @@ export async function provisionEmployee(
 }
 
 export function mountManagementRoutes(router: Router, secret?: string) {
+  router.post("/admin/employees/:employeeId/access", requireSuperAdmin, async (request, response) => {
+    const input = z.object({ action: z.enum(["suspend", "reactivate", "delete"]) }).strict().safeParse(request.body);
+    if (!input.success) return response.status(400).json({
+      error: { code: "INVALID_ACTION", message: "Choose a valid account action." },
+    });
+    const { action } = input.data;
+    const employeeId = String(request.params.employeeId).trim().toUpperCase();
+    const actorId = response.locals.employee.employeeId;
+    if (employeeId === actorId.toUpperCase()) return response.status(403).json({
+      error: { code: "FORBIDDEN", message: "You cannot change your own access." },
+    });
+    const target = { employeeId, role: "employee" as const, archived: { $ne: true } };
+    const person = await Employee.findOne(target).select("_id authVersion").lean();
+    if (!person) return response.status(404).json({
+      error: { code: "EMPLOYEE_NOT_FOUND", message: "Employee account not found." },
+    });
+    if (action === "delete" && await Employee.exists({ reportingManager: employeeId, archived: { $ne: true } })) {
+      return response.status(409).json({ error: {
+        code: "HAS_REPORTS", message: "Reassign this employee’s direct reports before deleting their account.",
+      } });
+    }
+    if (action !== "reactivate" && await Attendance.exists({ employee: person._id, checkedOutAt: null })) {
+      return response.status(409).json({ error: {
+        code: "SHIFT_OPEN", message: "This employee must check out before you suspend or delete the account.",
+      } });
+    }
+    const state = action === "delete" ? {} : {
+      active: action === "suspend", activationRequired: { $ne: true },
+      ...(action === "reactivate" && { suspended: true }),
+    };
+    const result = await Employee.updateOne({ ...target, ...state, _id: person._id, authVersion: person.authVersion }, {
+      $set: action === "delete" ? { active: false, archived: true, suspended: false, activationRequired: false }
+        : { active: action === "reactivate", suspended: action === "suspend" },
+      ...(action === "delete" && { $unset: { initialPasswordNonce: 1 } }),
+      $inc: { authVersion: 1 },
+    });
+    if (!result.modifiedCount) return response.status(409).json({
+      error: { code: "ACCOUNT_CHANGED", message: "Account status changed. Refresh the directory and try again." },
+    });
+    await AuditLog.create({ actorId, action: "employee." + action, resourceType: "employee", resourceId: employeeId });
+    response.sendStatus(204);
+  });
+
   const pending = { active: true, role: "employee" as const, initialPasswordNonce: { $exists: true } };
   router.get("/admin/initial-password/:id", requireSuperAdmin, async (request, response) => {
     const employeeId = String(request.params.id).trim().toUpperCase();

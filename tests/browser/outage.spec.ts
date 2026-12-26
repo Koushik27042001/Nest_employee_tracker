@@ -29,6 +29,7 @@ test("attendance and leave failures stay local and leave can recover", async ({ 
     });
     return route.fulfill({ json: { data: [] } });
   });
+  
   await page.goto("/");
   await expect(page.getByRole("alert")).toContainText("Attendance service");
   await page.getByRole("button", { name: "Leave requests" }).click();

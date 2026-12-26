@@ -29,6 +29,21 @@ test("dashboard filters attendance, exports the full selection and opens records
   const dash = page.locator(".dash");
   await expect(dash.getByText("50%")).toBeVisible();
   await expect(dash.getByText("Recorded working time 3.0 hours")).toBeVisible();
+  const trend = dash.getByRole("slider", { name: "Attendance trend" });
+  await trend.press("Home");
+  await expect(trend).toHaveAttribute("aria-valuenow", "1");
+  await trend.press("End");
+  await expect(trend).toHaveAttribute("aria-valuetext", /Check-ins 2 · Completed 1/);
+  for (const width of [320, 390, 641, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await expect.poll(() => trend.evaluate(svg =>
+      Math.abs((svg as SVGSVGElement).viewBox.baseVal.width - svg.clientWidth)
+    )).toBeLessThanOrEqual(1);
+  }
+  await page.getByRole("button", { name: "Ask Aegis", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Ask Aegis", exact: true })).toBeVisible();
   await expect(dash.getByText(/visit|review/i)).toHaveCount(0);
   await expect(dash.getByRole("region", { name: "Upcoming birthdays" })).toContainText("Person 0");
   await dash.getByText("Kanban board").click();

@@ -57,6 +57,10 @@ class NestAegis extends HTMLElement {
           .launch:hover,.actions button:hover,.send:hover{transform:translateY(-2px)}
         }
         @media(max-width:600px){.launch{padding:12px}.launch span{display:none}}
+        :host([surface="portal"]){position:static;flex:none;width:40px;height:40px}
+        :host([surface="portal"]) .launch{padding:7px;box-shadow:none;border-radius:10px}
+        :host([surface="portal"]) .launch span{display:none}
+        :host([surface="portal"]) section{position:fixed;right:16px;top:min(72px,5dvh);max-height:90dvh}
         :host(:not([surface])) :is(button,.actions a){border-radius:0}
         .source-arrow{display:inline-block}
         @media(prefers-reduced-motion:no-preference){

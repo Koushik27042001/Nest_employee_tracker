@@ -63,6 +63,47 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
     return app;
   }
 
+  it("restricts account actions to Super Admin and protects the current account", async () => {
+    await request(appFor("employee", "hr")).post("/admin/employees/E1/access").send({ action: "delete" }).expect(403);
+    const app = appFor("super-admin");
+    await request(app).post("/admin/employees/tl001/access").send({ action: "suspend" }).expect(403);
+    await request(app).post("/admin/employees/E1/access").send({ action: "unknown" }).expect(400);
+  });
+
+  it("guards open shifts and reports, revokes sessions and audits account changes", async () => {
+    const app = appFor("super-admin");
+    const change = (action: string) => request(app).post("/admin/employees/E1/access").send({ action });
+    const lookup = vi.spyOn(Employee, "findOne").mockReturnValue({
+      select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue({ _id: "id", authVersion: 3 }),
+    } as never);
+    const shift = vi.spyOn(Attendance, "exists").mockResolvedValueOnce({ _id: "open" } as never).mockResolvedValue(null);
+    const reports = vi.spyOn(Employee, "exists").mockResolvedValueOnce({ _id: "agent" } as never).mockResolvedValue(null);
+    const update = vi.spyOn(Employee, "updateOne").mockResolvedValue({ modifiedCount: 1 } as never);
+    const audit = vi.spyOn(AuditLog, "create").mockResolvedValue({} as never);
+    try {
+      await change("suspend").expect(409);
+      await change("delete").expect(409);
+      expect(update).not.toHaveBeenCalled();
+      for (const action of ["suspend", "reactivate", "delete"]) {
+        await change(action).expect(204);
+        expect(update).toHaveBeenLastCalledWith(expect.objectContaining({
+          role: "employee", archived: { $ne: true }, employeeId: "E1", authVersion: 3,
+          ...(action === "reactivate" && { suspended: true, active: false, activationRequired: { $ne: true } }),
+        }), expect.objectContaining({
+          $inc: { authVersion: 1 },
+          $set: expect.objectContaining({ active: action === "reactivate", suspended: action === "suspend",
+            ...(action === "delete" && { archived: true, activationRequired: false }) }),
+        }));
+        expect(audit).toHaveBeenLastCalledWith(expect.objectContaining({ actorId: "TL001", action: "employee." + action, resourceId: "E1" }));
+      }
+      update.mockResolvedValueOnce({ modifiedCount: 0 } as never);
+      await change("reactivate").expect(409);
+      expect(audit).toHaveBeenCalledTimes(3);
+    } finally {
+      for (const mock of [lookup, shift, reports, update, audit]) mock.mockRestore();
+    }
+  });
+
   function mockEmployeeCreationAudit(rows: { actorId: string; resourceId?: string }[] = []) {
     return vi.spyOn(AuditLog, "find").mockReturnValue({
       select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue(rows),
@@ -587,7 +628,7 @@ describe("employee account provisioning", { timeout: 60000 }, () => {
         { $or: ["employeeId", "name", "email", "department", "team", "designation"]
           .map(field => ({ [field]: { $regex: "Jane", $options: "i" } })) },
       ] });
-      expect(query.select).toHaveBeenCalledWith("employeeId name email department team designation active shift workforceRole");
+      expect(query.select).toHaveBeenCalledWith("employeeId name email department team designation active suspended shift workforceRole");
       expect(count).toHaveBeenCalledTimes(1);
     } finally {
       find.mockRestore();

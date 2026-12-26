@@ -141,7 +141,7 @@ export function mountExtendedRoutes(router: Router, cloudinary?: Cloudinary, ini
     const pageSize = 50;
     const page = query.data.page;
     const [rows, total] = await Promise.all([
-      Employee.find(match as never).select("employeeId name email department team designation active shift workforceRole")
+      Employee.find(match as never).select("employeeId name email department team designation active suspended shift workforceRole")
         .sort({ employeeId: 1 }).skip((page - 1) * pageSize).limit(pageSize + 1).lean(),
       Employee.countDocuments(match as never),
     ]);
