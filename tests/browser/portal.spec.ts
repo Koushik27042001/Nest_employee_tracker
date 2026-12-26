@@ -10,6 +10,21 @@ test("direct login and signup links preserve the form on reload", async ({ page 
   }
 });
 
+test("Google sign-in can recover when provider discovery fails", async ({ page }) => {
+  await page.route("**/api/v1/**", route => route.fulfill({ json: { data: null } }));
+  let requests = 0;
+  await page.route("**/auth/providers", route => {
+    requests++;
+    return route.fulfill({ status: 401, json: { error: { message: "Sign in to continue." } } });
+  });
+  await page.goto("/login/");
+  const retry = page.getByRole("button", { name: "Retry Google sign-in" });
+  await expect(retry.locator("svg path")).toHaveCount(4);
+  await retry.click();
+  await expect.poll(() => requests).toBe(2);
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeEnabled();
+});
+
 test("Google button loads the Render client ID and submits a credential with CSRF", async ({ page }) => {
   await page.route("https://accounts.google.com/gsi/client", route => route.fulfill({
     contentType: "application/javascript",
@@ -30,6 +45,13 @@ test("Google button loads the Render client ID and submits a credential with CSR
     const send = (data: unknown) => route.fulfill({ json: { data } });
     if (path.endsWith("/auth/providers")) return send({ googleClientId: "fixture.apps.googleusercontent.com" });
     if (path.endsWith("/auth/csrf-token")) return send({ token: "csrf" });
+    if (path.endsWith("/company/google") || path.endsWith("/company/login")) {
+      expect(req.headers()["x-csrf-token"]).toBe("csrf");
+      expect(req.postDataJSON()).toEqual({ credential: "test-google-id-token" });
+      if (path.endsWith("/company/google")) return send({ email: "owner@example.org", code: "a".repeat(64) });
+      return route.fulfill({ status: 204 });
+    }
+    if (path.endsWith("/company/workspace")) return send({ name: "Google test", status: "trial", endsAt: "2027-01-01", departments: [] });
     if (path.endsWith("/auth/login")) {
       expect(req.headers()["x-csrf-token"]).toBe("csrf");
       expect(req.postDataJSON()).toEqual({ credential: "test-google-id-token" });
@@ -43,6 +65,15 @@ test("Google button loads the Render client ID and submits a credential with CSR
   await button.click();
   await expect(page.getByRole("alert")).toContainText("Use your password instead.");
   await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeEnabled();
+  await page.getByRole("link", { name: "Sign Up" }).click();
+  await button.click();
+  await expect(page.getByLabel("Company email")).toHaveValue("owner@example.org");
+  await expect(page.getByLabel("Company email")).not.toBeEditable();
+  await expect(page.getByLabel("Verification code")).toHaveCount(0);
+  await expect(page.getByLabel("Legal company name")).toBeVisible();
+  await page.getByRole("link", { name: "Company owner sign in" }).click();
+  await button.click();
+  await expect(page.getByRole("heading", { name: "Google test" })).toBeVisible();
 });
 
 test("illustrated sign in and company registration work at phone and desktop widths", async ({ page }) => {

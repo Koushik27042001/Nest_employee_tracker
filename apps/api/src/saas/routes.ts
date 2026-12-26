@@ -4,7 +4,7 @@ import bcrypt from "bcrypt";
 import type { CookieOptions, RequestHandler, Router } from "express";
 import { z } from "zod";
 import { sharedRateLimit } from "../rate-limit.ts";
-import { portalChallenge } from "../workforce/portal-auth.ts";
+import { firebaseSignIn, googleClientId, googleEmail, portalChallenge } from "../workforce/portal-auth.ts";
 import { control, tenants } from "./platform.ts";
 import { prepareOwner } from "./provision.ts";
 import type { Platform } from "./platform.ts";
@@ -14,8 +14,10 @@ const password = z.string().min(14).refine(v => Buffer.byteLength(v) <= 72);
 const field = z.string().trim().min(1).max(180);
 const registration = z.object({
   legalName: field, name: field, owner: field, phone: field.regex(/^[+()0-9 .-]{7,25}$/),
-  businessType: field, address: field, country: field, email, password, code: z.string().regex(/^\d{8}$/),
+  businessType: field, address: field, country: field, email, password, code: z.string().regex(/^(?:\d{8}|[a-f0-9]{64})$/),
 }).strict();
+const googleInput = z.object({ credential: z.string().min(1).max(8192) }).strict();
+const ownerLogin = z.union([googleInput, z.object({ email, password }).strict()]);
 const cookieName = "nest.company";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const bad = (message: string) => ({ error: { code: "COMPANY_ACCESS", message } });
@@ -41,12 +43,28 @@ export async function resolveOwner(store: Platform, token: string, now: Date) {
 export function mountCompanies(router: Router, origin: string, secret: string, cookie: CookieOptions) {
   const proof = (address: string, code: string) => createHmac("sha256", secret).update("register:" + address + ":" + code).digest("hex");
   const token = (header?: string) => parse(header ?? "")[cookieName] ?? "";
+  async function verifiedAddress(credential: string) {
+    const address = googleClientId() && await googleEmail(credential);
+    if (!address || !email.safeParse(address).success) return null;
+    return await firebaseSignIn(credential, address, origin) === "verified" ? address : null;
+  }
   const guard: RequestHandler = async (req, res, next) => {
     const context = await resolveOwner(control(), token(req.headers.cookie), new Date());
     if (!context) return res.status(403).json(denied);
     res.locals.workspace = context;
     next();
   };
+  router.post("/company/google", limit("company-google", 8), portalChallenge(origin, "signup"), async (req, res) => {
+    const input = googleInput.safeParse(req.body);
+    const address = input.success && await verifiedAddress(input.data.credential);
+    if (!address) return res.status(401).json(bad("Google verification failed. Try your company email instead."));
+    // Exchange the Google credential for a short-lived, single-use registration proof.
+    const code = randomBytes(32).toString("hex");
+    await control().Verification.updateOne({ email: address }, {
+      $set: { digest: proof(address, code), expiresAt: new Date(Date.now() + 600000), attempts: 0 },
+    }, { upsert: true });
+    res.set("Cache-Control", "no-store").json({ data: { email: address, code } });
+  });
   router.post("/company/code", limit("company-code", 8), portalChallenge(origin, "signup"), async (req, res) => {
     const input = email.safeParse(req.body?.email);
     if (!input.success) return res.status(400).json(bad("Enter your company email."));
@@ -102,12 +120,15 @@ export function mountCompanies(router: Router, origin: string, secret: string, c
   });
 
   router.post("/company/login", limit("company-login", 15), portalChallenge(origin, "company"), async (req, res) => {
-    const input = z.object({ email, password }).strict().safeParse(req.body);
+    const input = ownerLogin.safeParse(req.body);
     if (!input.success) return res.status(401).json(denied);
+    const login = input.data;
+    const address = "credential" in login ? await verifiedAddress(login.credential) : login.email;
+    if (!address) return res.status(401).json(denied);
     const store = control();
-    const person = await store.PlatformUser.findOne({ email: input.data.email, active: true }).select("+passwordHash");
-    if (!await bcrypt.compare(input.data.password, person?.passwordHash ?? dummy) || !person) return res.status(401).json(denied);
-    const company = await store.Organization.findOne({ email: input.data.email });
+    const person = await store.PlatformUser.findOne({ email: address, active: true }).select("+passwordHash");
+    if (("password" in login && !await bcrypt.compare(login.password, person?.passwordHash ?? dummy)) || !person) return res.status(401).json(denied);
+    const company = await store.Organization.findOne({ email: address });
     if (!company) return res.status(409).json(bad("Complete company registration first."));
     if (["pending", "provisioning", "failed"].includes(company.status)) await prepareOwner(person._id, company._id);
     const raw = randomBytes(32).toString("hex");

@@ -80,6 +80,20 @@
 .portal .auth-divider { display: flex; gap: .8rem; align-items: center; font-size: .82rem; color: var(--login-muted); }
 .auth-divider::before, .auth-divider::after { content: ""; flex: 1; border-top: 1px solid #dce3df; }
 .google-login, .portal-challenge { min-width: 0; }
+.google-unavailable { display: grid; gap: .5rem; text-align: center; }
+.google-unavailable button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .65rem;
+  min-height: 44px;
+  background: white;
+  border: 1px solid #747775;
+  border-radius: 4px;
+  color: #1f1f1f;
+  font: 500 .9rem system-ui, sans-serif;
+}
+.google-unavailable button:hover { background: #f6f9ff; }
 .portal .login-content label { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .portal label > input { width: 100%; border-color: var(--login-border); }
 .portal input { font-size: 1rem; font-weight: 400; }

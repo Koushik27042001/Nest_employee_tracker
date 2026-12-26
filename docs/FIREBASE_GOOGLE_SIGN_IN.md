@@ -30,6 +30,10 @@ Deploy the matching web revision through the existing Pages workflow after revie
 
 ## 4. Verification
 
+The live portal requests [the public provider settings](https://api.nestindia.net/api/v1/auth/providers) before a session exists. An HTTP 401 here means the request is being blocked before the public settings can load. Check the deployed API revision, custom domain and proxy rules. The current endpoint returns HTTP 200 even with no Google configuration.
+
+Company signup and owner sign-in require `COMPANY_WORKSPACES=true` on the API and MongoDB permissions for the company platform and tenant databases. See [portal setup](PORTAL_SETUP.md). Google signup verifies the address through Google and Firebase, then gives the owner ten minutes to complete the profile and choose a backup password. Existing owners use the company sign-in page. Employee sign-in still requires an eligible employee record.
+
 1. Check the API's `/health/ready` and `/api/v1/auth/providers`. The second endpoint returns only a public Google client ID or null. It reports configuration presence, not a successful provider login.
 2. Open the portal in a private browser window, complete Turnstile if enabled, and use Continue with Google with an active employee's official Gmail or Workspace mailbox. Confirm the employee dashboard loads, then reload and sign out.
 3. Check Firebase Authentication → Users for that account. Verify that an unregistered user, suspended user and Super Admin cannot use this flow. Company owners keep their separate sign-in. Password sign-in stays available if Firebase fails.

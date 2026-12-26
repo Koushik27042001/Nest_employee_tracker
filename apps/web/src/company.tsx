@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { api, message } from "./api";
-import { Challenge, challengeEnabled, PortalFrame } from "./portal";
+import { Challenge, challengeEnabled, GoogleLogin, PortalFrame } from "./portal";
 
-async function post(path: string, body: object = {}) {
+async function post<T = void>(path: string, body: object = {}) {
   const { token } = await api<{ token: string }>("/auth/csrf-token");
-  await api("/company/" + path, body, token);
+  return api<T>("/company/" + path, body, token);
 }
 
 const fields = [
@@ -15,6 +15,7 @@ const fields = [
 
 export function CompanyAccess({ signup }: { signup: boolean }) {
   const [sent, setSent] = useState(false);
+  const [googleProof, setGoogleProof] = useState("");
   const [created, setCreated] = useState(false);
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
@@ -24,19 +25,31 @@ export function CompanyAccess({ signup }: { signup: boolean }) {
   const challenge = !sent;
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    await authenticate(Object.fromEntries(new FormData(e.currentTarget)));
+  }
+  async function authenticate(values: Record<string, FormDataEntryValue>) {
     if (busy) return;
-    const values = Object.fromEntries(new FormData(e.currentTarget));
+    if (challenge && challengeEnabled && !captcha) {
+      setError("Complete the security check first.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       if (!signup) {
         await post("login", { ...values, captcha: captcha || undefined });
         location.hash = "company";
+      } else if (!sent && values.credential) {
+        const verified = await post<{ email: string; code: string }>("google", { ...values, captcha: captcha || undefined });
+        setEmail(verified.email);
+        setGoogleProof(verified.code);
+        setSent(true);
       } else if (!sent) {
         await post("code", { email, captcha: captcha || undefined });
         setSent(true);
       } else {
-        await post("signup", values);
+        await post("signup", googleProof ? { ...values, code: googleProof } : values);
+        setGoogleProof("");
         setCreated(true);
       }
     } catch (cause) {
@@ -51,7 +64,9 @@ export function CompanyAccess({ signup }: { signup: boolean }) {
     <a className="login-submit" href="#company-login">Company owner sign in</a>
   </PortalFrame>;
   return <PortalFrame title={signup ? "Sign Up" : "Company sign in"}
-    subtitle={!signup ? "Use your company owner email and password." : sent
+    subtitle={!signup ? "Sign in with your company owner account." : googleProof
+      ? "Google verified your email. Complete your company details and set a backup password within 10 minutes."
+      : sent
       ? "Enter the code sent to your company email within 10 minutes and complete your profile."
       : "Register your company for a seven-day trial. We’ll verify your work email first."}>
     {signup && <div className="signup-progress" aria-label={sent ? "Step 2 of 2" : "Step 1 of 2"}>
@@ -64,8 +79,8 @@ export function CompanyAccess({ signup }: { signup: boolean }) {
         <input placeholder="you@company.com" name="email" type="email" required autoComplete="email" maxLength={180}
         readOnly={sent} value={email} onChange={e => setEmail(e.target.value.trim())} /></span></label>
       {sent && <>
-        <label>Verification code<input name="code" placeholder="8-digit code" required inputMode="numeric" pattern="[0-9]{8}" maxLength={8} autoComplete="one-time-code" /></label>
-        <button className="login-forgot" type="button" disabled={busy} onClick={() => { setSent(false); setError(""); }}>Change email or request another code</button>
+        {!googleProof && <label>Verification code<input name="code" placeholder="8-digit code" required inputMode="numeric" pattern="[0-9]{8}" maxLength={8} autoComplete="one-time-code" /></label>}
+        <button className="login-forgot" type="button" disabled={busy} onClick={() => { setSent(false); setGoogleProof(""); setError(""); }}>{googleProof ? "Use another account" : "Change email or request another code"}</button>
         <div className="company-fields">{fields.map(([name, label]) =>
           <label key={name}>{label}<input name={name} type={name === "phone" ? "tel" : "text"} required maxLength={name === "phone" ? 25 : 180} /></label>)}</div>
       </>}
@@ -77,6 +92,7 @@ export function CompanyAccess({ signup }: { signup: boolean }) {
         {busy ? "Please wait…" : signup ? sent ? "Create company workspace" : "Send verification code" : "Sign in"}
       </button>
     </form>
+    {!sent && <GoogleLogin onCredential={credential => void authenticate({ credential })} />}
     <div className="auth-links">
       {signup ? <p>Already registered? <a href="#company-login">Company owner sign in</a></p> : <a href="#signup">Sign Up</a>}
       <a href="#login">Employee sign in</a>
