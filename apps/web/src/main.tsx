@@ -593,7 +593,8 @@ function App() {
     return () => window.removeEventListener("hashchange", readHash);
   }, []);
   const token = new URLSearchParams(hash.slice(1)).get("reset");
-  const signup = hash === "#signup" || (!hash && /^\/signup\/?$/.test(window.location.pathname));
+  const signupPath = import.meta.env.BASE_URL + "signup";
+  const signup = hash === "#signup" || (!hash && window.location.pathname.replace(/\/$/, "") === signupPath);
   if (signup || hash === "#company-login") return <CompanyAccess key={hash} signup={signup} />;
   if (hash === "#company") return <CompanyWorkspace />;
   if (hash === "#terms") return <PortalFrame title="Terms of access" subtitle="For the terms that apply to your organization, request a copy of your agreement from NEST India.">

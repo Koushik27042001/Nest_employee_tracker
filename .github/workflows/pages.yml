@@ -35,6 +35,12 @@ jobs:
           VITE_PORTAL_TURNSTILE_SITE_KEY: ${{ vars.VITE_PORTAL_TURNSTILE_SITE_KEY }}
           VITE_COMPANY_WORKSPACES: ${{ vars.VITE_COMPANY_WORKSPACES }}
           VITE_API_ORIGIN: ${{ startsWith(steps.pages.outputs.base_url, 'https://koushik27042001.github.io/') && 'https://nest-employee-tracker.onrender.com' || vars.VITE_API_ORIGIN || 'https://nest-employee-tracker.onrender.com' }}
+      - name: Publish direct links for portal authentication
+        working-directory: apps/web/dist
+        run: |
+          mkdir -p login signup
+          cp index.html login/index.html
+          cp index.html signup/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: apps/web/dist

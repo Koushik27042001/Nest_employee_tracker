@@ -1,5 +1,15 @@
 import { test, expect } from "@playwright/test";
 
+test("direct login and signup links preserve the form on reload", async ({ page }) => {
+  await page.route("**/api/v1/**", route => route.fulfill({ json: { data: null } }));
+  for (const [path, name] of [["/login/", "Sign In"], ["/signup/?billing=monthly", "Sign Up"]]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  }
+});
+
 test("Google button loads the Render client ID and submits a credential with CSRF", async ({ page }) => {
   await page.route("https://accounts.google.com/gsi/client", route => route.fulfill({
     contentType: "application/javascript",
