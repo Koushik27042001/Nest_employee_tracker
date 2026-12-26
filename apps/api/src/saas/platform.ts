@@ -85,7 +85,12 @@ export async function startPlatform(connection = mongoose.connection) {
 // Db handles share the driver's connection pool. Eviction never closes a socket used by an in-flight request.
 export class TenantDatabases {
   private cache = new Map<string, { db: mongoose.mongo.Db; last: number }>();
-  constructor(private readonly connection: Connection, private readonly limit = 32) {}
+  private readonly connection: Connection;
+  private readonly limit: number;
+  constructor(connection: Connection, limit = 32) {
+    this.connection = connection;
+    this.limit = limit;
+  }
   open(id: string, registered: string) {
     if (tenantName(id) !== registered || this.connection.readyState !== 1) throw new Error("Tenant unavailable");
     const now = Date.now();
