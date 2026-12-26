@@ -87,7 +87,7 @@ export function GoogleLogin({ onCredential }: { onCredential: (credential: strin
   if (!clientId && !failed) return null;
   return <><div className="auth-divider">Or continue with</div>
     {failed ? <div className="google-unavailable">
-      <button type="button" onClick={() => {
+      <button type="button" aria-describedby="google-retry-hint" onClick={() => {
         config.current = null;
         setClientId(null);
         setFailed(false);
@@ -101,7 +101,7 @@ export function GoogleLogin({ onCredential }: { onCredential: (credential: strin
         </svg>
         Retry Google sign-in
       </button>
-      <small role="status">Google is unavailable. You can still use email.</small>
+      <small id="google-retry-hint">Google is unavailable. You can still use email.</small>
     </div> : <div ref={mount} className="google-login" />}
   </>;
 }
